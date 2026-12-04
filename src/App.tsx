@@ -47,8 +47,8 @@ export default function App() {
   const [nativeBalance, setNativeBalance] = useState('—');
   const [connecting, setConnecting] = useState(false);
   const [fromAmount, setFromAmount] = useState('');
-  const [fromToken, setFromToken] = useState('ETH');
-  const [toToken, setToToken] = useState('TAMM');
+  const fromToken = 'ETH';
+  const toToken = 'TAMM';
   const [slippage, setSlippage] = useState('0.5');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notice, setNotice] = useState('Connect your wallet to get started on GIWA Testnet.');
