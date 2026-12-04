@@ -17,7 +17,7 @@ export default function App() {
   const [nativeBalance, setNativeBalance] = useState('—');
   const [connecting, setConnecting] = useState(false);
   const [fromAmount, setFromAmount] = useState('');
-  const [fromToken, setFromToken] = useState('GIWA');
+  const [fromToken, setFromToken] = useState('ETH');
   const [toToken, setToToken] = useState('Select token');
   const [slippage, setSlippage] = useState('0.5');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -28,7 +28,7 @@ export default function App() {
   const chainLabel = chainId === null ? 'Network not connected' : isTestnet ? 'GIWA Testnet' : `Unsupported network (${chainId})`;
 
   async function refreshWallet() {
-    if (!window.ethereum) return;
+    if (!window.ethereum) { setAccount(''); setChainId(null); setNativeBalance('—'); return; }
     try {
       const [accounts, chain] = await Promise.all([
         window.ethereum.request({ method: 'eth_accounts' }) as Promise<string[]>,
@@ -42,7 +42,7 @@ export default function App() {
       } else {
         setNativeBalance('—');
       }
-    } catch { setNotice('Unable to read wallet state. Please check your wallet.'); }
+    } catch { setNativeBalance('—'); setNotice('Unable to read wallet state. Please check your wallet.'); }
   }
 
   useEffect(() => {
@@ -104,7 +104,7 @@ export default function App() {
           <div className="card-top"><div><h2>Swap</h2><p>Exchange tokens instantly</p></div><button className="icon-button" onClick={() => setSettingsOpen(!settingsOpen)} aria-label="Swap settings"><Settings2 size={19}/></button></div>
           {settingsOpen && <div className="settings-panel"><label>Slippage tolerance</label><div className="slippage-options">{['0.1','0.5','1.0'].map(v => <button key={v} className={slippage === v ? 'selected' : ''} onClick={() => setSlippage(v)}>{v}%</button>)}</div><p>Quotes and transaction settings will be supplied by the verified Ammora integration.</p></div>}
           <div className="amount-panel"><div className="amount-label"><span>You pay</span><span>Balance {nativeBalance}</span></div><div className="amount-row"><input value={fromAmount} onChange={e => setFromAmount(e.target.value)} placeholder="0.0" inputMode="decimal" aria-label="Amount to swap"/><button className="token-select" onClick={() => setNotice('Token registry is not connected yet. Token selection will use verified GIWA Testnet assets.')}>{fromToken}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Enter an amount</span><span>GIWA Testnet</span></div></div>
-          <div className="switch-wrap"><button className="switch-button" onClick={() => {setFromToken(toToken === 'Select token' ? 'GIWA' : toToken);setToToken(fromToken)}} aria-label="Switch tokens"><ArrowDownUp size={18}/></button></div>
+          <div className="switch-wrap"><button className="switch-button" onClick={() => {setFromToken(toToken === 'Select token' ? 'ETH' : toToken);setToToken(fromToken)}} aria-label="Switch tokens"><ArrowDownUp size={18}/></button></div>
           <div className="amount-panel"><div className="amount-label"><span>You receive</span><span>Balance —</span></div><div className="amount-row"><input value="" readOnly placeholder="0.0" aria-label="Estimated receive amount"/><button className="token-select muted" onClick={() => setNotice('Token list and verified token addresses will be loaded from the GIWA Testnet registry.')}>{toToken}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Estimated amount</span><span>Quote unavailable</span></div></div>
           <div className="trade-details"><div><span>Price</span><b>—</b></div><div><span>Slippage tolerance</span><b>{slippage}%</b></div><div><span>Network fee</span><b>—</b></div><div><span>Route</span><b>Awaiting Ammora SDK</b></div></div>
           <button className="primary-button" disabled>Swap belum diaktifkan</button>
