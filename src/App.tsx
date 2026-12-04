@@ -361,14 +361,12 @@ export default function App() {
         account: walletAccount,
         to: plan.transaction.to,
         data: plan.transaction.data,
-        value: plan.transaction.value ?? 0n,
       });
       const hash = await wallet.sendTransaction({
         account: walletAccount,
         chain: giwaPublicClient.chain,
         to: plan.transaction.to,
         data: plan.transaction.data,
-        value: plan.transaction.value ?? 0n,
       });
       setSwapTxHash(hash);
       const receipt = await giwaPublicClient.waitForTransactionReceipt({ hash });
