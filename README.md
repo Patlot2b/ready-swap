@@ -2,15 +2,16 @@
 
 A standalone decentralized exchange interface for **GIWA Sepolia Testnet**, using the pinned **Ammora SDK 0.3.9**.
 
-> **Testnet only.** This is an early development scaffold. Swap and liquidity transactions are intentionally disabled until the exact Ammora deployment profile, pool model, SDK calls, approvals and on-chain verification have been qualified.
+> **Testnet only.** The app now includes an ALMM exact-input swap planning and wallet-signing path for an already verified pool. It remains dependent on a real, policy-eligible pool and must be tested with a small GIWA Sepolia amount before being treated as production-ready. Liquidity writes remain outside the current frontend.
 
 ## Current implementation
 
 - Dark, responsive DEX interface with Swap, Pools, Markets and Portfolio sections.
 - EIP-1193 wallet connection (injected EVM wallets).
 - Read-only native ETH balance display on GIWA Testnet.
-- Read-only ALMM pool inspector: verifies the pool against the selected GIWA factory and reads the pair, bin step, active bin, current fee and status.
-- Read-only ALMM factory market discovery by canonical token pair and bin step, plus exact-input quotes in both directions with estimated output, slippage minimum and any unfilled input.
+- ALMM pool inspector: verifies factory membership and reads the pair, bin step, active bin, current fee and status.
+- ALMM factory market discovery by canonical token pair and bin step; verifies ERC-20 bytecode, symbol and decimals before factory preflight.
+- Exact-input swap planning for a verified ALMM pool, exact approval requirements, slippage floor, wallet-side simulation, wallet signing and receipt status reconciliation.
 - Documented Ammora model boundaries: ALMM bin pools, ARL range liquidity, and separate read-only routing checks.
 - GIWA Testnet chain guard (chain ID 91342); write actions are blocked on other chains.
 - Slippage setting UI and transaction-safety messaging.
@@ -19,7 +20,7 @@ A standalone decentralized exchange interface for **GIWA Sepolia Testnet**, usin
 
 ## Important integration boundary
 
-The connected wallet balance and ALMM pool inspector are read-only; no transaction is sent by these features. Market discovery checks a supplied token pair and bin step against the selected factory; it is not a global market index. Quotes require a verified pool and do not prove that a trade can be fully filled. Partial-fill quotes are explicitly flagged and are not executable. Installing Ammora SDK does not automatically provide a universal DEX router or enable every route. The official SDK status guide distinguishes SDK exports from live deployment qualification; some ARL/aggregation paths require reviewed profiles and are not enabled by installation alone. See [Ammora integration notes](docs/ammora-integration.md) before implementing writes.
+Market discovery checks a supplied pair and bin step; it is not a global market index. Swap planning is limited to a factory-verified ALMM pool, requires a full fill, and rechecks the quote and approval targets before the wallet signing step. The app never stores a private key. The user must review and confirm each approval and swap in their wallet. No liquidity write UI is enabled. A successful build does not prove a live TAMM/WETH pool exists or that the token passes Ammora policy. See [Ammora integration notes](docs/ammora-integration.md).
 
 ## GIWA Testnet
 
