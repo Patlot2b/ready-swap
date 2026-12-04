@@ -24,6 +24,15 @@ Before enabling an Ammora operation, verify the official SDK package name, suppo
 - A quote is not a transaction. Show the final route, minimum received/slippage, network fee and spender before wallet confirmation.
 - Never collect private keys or seed phrases.
 
+## Ammora model selection
+
+- ALC is the launch-curve/issuance surface, not the default general DEX pool.
+- ALMM is bin-based liquidity with its own pool and position lifecycle.
+- ARL is range/concentrated or compounding liquidity and is the closest model to a Uniswap-style LP experience.
+- Ammora route quotes are a separate read-only path; a quote or catalog export is not proof that a pool is registered, active, or executable.
+
+READY SWAP will not mix ALMM and ARL pool IDs, positions, or deployment generations. The first live integration must be based on one explicitly verified GIWA test pool and its exact SDK client.
+
 ## DEX features
 
 ### Swap
