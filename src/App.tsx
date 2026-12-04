@@ -309,7 +309,7 @@ export default function App() {
     setMarketError('');
     setCreatedPosition(null);
     if (!account || !isTestnet || !window.ethereum || !isAddress(poolAddress)) { setMarketError('Hubungkan wallet GIWA Sepolia dan pastikan alamat pool tersedia.'); return; }
-    if (!/^\\d+(\\.\\d+)?$/.test(positionBaseAmount) || !/^\\d+(\\.\\d+)?$/.test(positionQuoteAmount) || (Number(positionBaseAmount) <= 0 && Number(positionQuoteAmount) <= 0)) { setMarketError('Masukkan jumlah Base dan/atau Quote yang valid.'); return; }
+    if (!/^\d+(\.\d+)?$/.test(positionBaseAmount) || !/^\\d+(\\.\\d+)?$/.test(positionQuoteAmount) || (Number(positionBaseAmount) <= 0 && Number(positionQuoteAmount) <= 0)) { setMarketError('Masukkan jumlah Base dan/atau Quote yang valid.'); return; }
     const width = Number(positionWidth);
     if (!Number.isInteger(width) || width < 1 || width > 32) { setMarketError('Lebar posisi harus bilangan bulat 1–32 bin.'); return; }
     setCreatePositionLoading(true);
