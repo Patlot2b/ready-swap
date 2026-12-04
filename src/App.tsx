@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { createPublicClient, defineChain, erc20Abi, formatEther, formatUnits, getAddress, http, isAddress, parseUnits, zeroAddress } from 'viem';
+import { createPublicClient, createWalletClient, custom, defineChain, erc20Abi, formatEther, formatUnits, getAddress, http, isAddress, parseUnits, zeroAddress } from 'viem';
 import { ALMMClient, ALMMFactoryClient, almmFactoryAbi, createAmmoraDeploymentSource, giwaSepoliaAutoRouteDeployment, giwaSepoliaAutoRoutePoolProfiles, minOutFromSlippage } from '@ammora-protocol/sdk';
 import { ArrowDownUp, ArrowLeftRight, BarChart3, ChevronDown, CircleHelp, Clock3, Droplets, ExternalLink, Globe2, LayoutGrid, LockKeyhole, Menu, Settings2, ShieldCheck, Wallet, X } from 'lucide-react';
 
@@ -26,6 +26,16 @@ const ammoraClientOptions = {
   factoryProfiles: giwaSepoliaAutoRoutePoolProfiles,
 };
 type Tab = 'Swap' | 'Pools' | 'Markets' | 'Portfolio';
+type SwapReview = {
+  pool: string;
+  input: string;
+  output: string;
+  minimum: string;
+  inputRaw: string;
+  outputRaw: string;
+  minimumRaw: string;
+  approvals: { token: string; spender: string; amount: string }[];
+};
 
 function shortAddress(value: string) { return `${value.slice(0, 6)}…${value.slice(-4)}`; }
 
@@ -58,6 +68,9 @@ export default function App() {
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [quoteError, setQuoteError] = useState('');
   const [quoteResult, setQuoteResult] = useState<{ input: string; output: string; minimum: string; unfilled: string; fee: string; partial: boolean } | null>(null);
+  const [swapReview, setSwapReview] = useState<SwapReview | null>(null);
+  const [swapActionLoading, setSwapActionLoading] = useState(false);
+  const [swapTxHash, setSwapTxHash] = useState('');
 
   const isTestnet = chainId === GIWA_TESTNET_CHAIN_ID;
   const chainLabel = chainId === null ? 'Network not connected' : isTestnet ? 'GIWA Testnet' : `Unsupported network (${chainId})`;
@@ -220,6 +233,143 @@ export default function App() {
     }
   }
 
+  async function prepareSwap() {
+    setQuoteError('');
+    setSwapReview(null);
+    setSwapTxHash('');
+    if (!account || !isTestnet) { setQuoteError('Hubungkan wallet di GIWA Sepolia terlebih dahulu.'); return; }
+    if (!poolResult || !isAddress(poolAddress)) { setQuoteError('Temukan dan periksa pool ALMM terlebih dahulu melalui tab Pools.'); return; }
+    if (!/^\\d+(\\.\\d+)?$/.test(fromAmount) || Number(fromAmount) <= 0) { setQuoteError('Masukkan jumlah token yang valid.'); return; }
+    setSwapActionLoading(true);
+    try {
+      const pool = getAddress(poolAddress);
+      const contracts = ammoraDeployment.contracts.liquidityMarketMaker;
+      const canonical = await giwaPublicClient.readContract({ address: contracts.factory, abi: almmFactoryAbi, functionName: 'isPool', args: [pool] });
+      if (!canonical) throw new Error('Pool tidak terdaftar pada ALMM Factory yang dipilih.');
+      const sdk = new ALMMClient(giwaPublicClient, pool, contracts.positionManager, contracts.binLens, ammoraClientOptions);
+      const baseForQuote = quoteDirection === 'base-to-quote';
+      const inputDecimals = baseForQuote ? poolResult.baseDecimals : poolResult.quoteDecimals;
+      const outputDecimals = baseForQuote ? poolResult.quoteDecimals : poolResult.baseDecimals;
+      const inputSymbol = baseForQuote ? poolResult.baseSymbol : poolResult.quoteSymbol;
+      const outputSymbol = baseForQuote ? poolResult.quoteSymbol : poolResult.baseSymbol;
+      const includedAmountIn = parseUnits(fromAmount, inputDecimals);
+      const slippageBps = Math.round(Number(slippage) * 100);
+      if (!Number.isInteger(slippageBps) || slippageBps < 0 || slippageBps >= 10000) throw new Error('Slippage tidak valid.');
+      const plan = await sdk.planSwapExactInput({
+        includedAmountIn,
+        baseForQuote,
+        allowPartialFill: false,
+        slippageBps,
+        recipient: getAddress(account),
+        deadline: BigInt(Math.floor(Date.now() / 1000) + 600),
+      });
+      if (plan.quote.amountInLeft > 0n) throw new Error('Likuiditas pool tidak cukup untuk memenuhi seluruh jumlah. Swap penuh dibatalkan.');
+      const minimumOut = minOutFromSlippage(plan.quote.amountOut, BigInt(slippageBps));
+      setSwapReview({
+        pool,
+        input: `${formatUnits(includedAmountIn, inputDecimals)} ${inputSymbol}`,
+        output: `${formatUnits(plan.quote.amountOut, outputDecimals)} ${outputSymbol}`,
+        minimum: `${formatUnits(minimumOut, outputDecimals)} ${outputSymbol}`,
+        inputRaw: includedAmountIn.toString(),
+        outputRaw: plan.quote.amountOut.toString(),
+        minimumRaw: minimumOut.toString(),
+        approvals: plan.approvalRequirements.map((item) => ({
+          token: item.token,
+          spender: item.spender,
+          amount: item.amount.toString(),
+        })),
+      });
+    } catch (error) {
+      setQuoteError(error instanceof Error ? error.message : 'Rencana swap tidak dapat dibuat.');
+    } finally {
+      setSwapActionLoading(false);
+    }
+  }
+
+  async function executeSwap() {
+    setQuoteError('');
+    if (!swapReview || !account || !isTestnet || !window.ethereum) {
+      setQuoteError('Review swap belum tersedia atau wallet bukan GIWA Sepolia.');
+      return;
+    }
+    setSwapActionLoading(true);
+    try {
+      const pool = getAddress(swapReview.pool);
+      const contracts = ammoraDeployment.contracts.liquidityMarketMaker;
+      const canonical = await giwaPublicClient.readContract({ address: contracts.factory, abi: almmFactoryAbi, functionName: 'isPool', args: [pool] });
+      if (!canonical) throw new Error('Pool tidak lagi terdaftar pada factory.');
+      const sdk = new ALMMClient(giwaPublicClient, pool, contracts.positionManager, contracts.binLens, ammoraClientOptions);
+      const baseForQuote = quoteDirection === 'base-to-quote';
+      const slippageBps = Math.round(Number(slippage) * 100);
+      const plan = await sdk.planSwapExactInput({
+        includedAmountIn: BigInt(swapReview.inputRaw),
+        baseForQuote,
+        allowPartialFill: false,
+        slippageBps,
+        recipient: getAddress(account),
+        deadline: BigInt(Math.floor(Date.now() / 1000) + 600),
+      });
+      const freshMinimum = minOutFromSlippage(plan.quote.amountOut, BigInt(slippageBps));
+      const freshApprovals = plan.approvalRequirements.map((item) => ({
+        token: item.token.toLowerCase(), spender: item.spender.toLowerCase(), amount: item.amount.toString(),
+      }));
+      const reviewedApprovals = swapReview.approvals.map((item) => ({
+        token: item.token.toLowerCase(), spender: item.spender.toLowerCase(), amount: item.amount,
+      }));
+      if (plan.quote.amountInLeft > 0n || plan.quote.amountOut.toString() !== swapReview.outputRaw
+        || freshMinimum.toString() !== swapReview.minimumRaw
+        || JSON.stringify(freshApprovals) !== JSON.stringify(reviewedApprovals)) {
+        setSwapReview(null);
+        throw new Error('Harga, minimum output, atau approval berubah. Siapkan ulang quote dan periksa detail terbaru.');
+      }
+      const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(window.ethereum as never) });
+      const walletAccount = getAddress(account);
+      for (const requirement of plan.approvalRequirements) {
+        const allowance = await giwaPublicClient.readContract({
+          address: requirement.token,
+          abi: erc20Abi,
+          functionName: 'allowance',
+          args: [walletAccount, requirement.spender],
+        });
+        if (allowance < requirement.amount) {
+          const hash = await wallet.writeContract({
+            account: walletAccount,
+            chain: giwaPublicClient.chain,
+            address: requirement.token,
+            abi: erc20Abi,
+            functionName: 'approve',
+            args: [requirement.spender, requirement.amount],
+          });
+          const approvalReceipt = await giwaPublicClient.waitForTransactionReceipt({ hash });
+          if (approvalReceipt.status !== 'success') throw new Error('Transaksi approval gagal. Swap tidak dikirim.');
+        }
+      }
+      await giwaPublicClient.call({
+        account: walletAccount,
+        to: plan.transaction.to,
+        data: plan.transaction.data,
+        value: plan.transaction.value ?? 0n,
+      });
+      const hash = await wallet.sendTransaction({
+        account: walletAccount,
+        chain: giwaPublicClient.chain,
+        to: plan.transaction.to,
+        data: plan.transaction.data,
+        value: plan.transaction.value ?? 0n,
+      });
+      setSwapTxHash(hash);
+      const receipt = await giwaPublicClient.waitForTransactionReceipt({ hash });
+      if (receipt.status !== 'success') throw new Error(`Swap transaction reverted: ${hash}`);
+      setNotice(`Swap berhasil dikonfirmasi di GIWA Sepolia: ${hash}`);
+      setSwapReview(null);
+      await refreshWallet();
+    } catch (error) {
+      setQuoteError(error instanceof Error ? error.message : 'Swap gagal atau dibatalkan dari wallet.');
+    } finally {
+      setSwapActionLoading(false);
+    }
+  }
+
   async function getSwapQuote() {
     setQuoteError('');
     setQuoteResult(null);
@@ -284,13 +434,23 @@ export default function App() {
         <div className="swap-card">
           <div className="card-top"><div><h2>Swap</h2><p>Exchange tokens instantly</p></div><button className="icon-button" onClick={() => setSettingsOpen(!settingsOpen)} aria-label="Swap settings"><Settings2 size={19}/></button></div>
           {settingsOpen && <div className="settings-panel"><label>Slippage tolerance</label><div className="slippage-options">{['0.1','0.5','1.0'].map(v => <button key={v} className={slippage === v ? 'selected' : ''} onClick={() => setSlippage(v)}>{v}%</button>)}</div><p>Quotes and transaction settings will be supplied by the verified Ammora integration.</p></div>}
-          <div className="amount-panel"><div className="amount-label"><span>You pay</span><span>Balance {nativeBalance}</span></div><div className="amount-row"><input value={fromAmount} onChange={e => setFromAmount(e.target.value)} placeholder="0.0" inputMode="decimal" aria-label="Amount to swap"/><button className="token-select" onClick={() => setNotice('Token registry is not connected yet. Token selection will use verified GIWA Testnet assets.')}>{fromToken}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Enter an amount</span><span>GIWA Testnet</span></div></div>
+          <div className="amount-panel"><div className="amount-label"><span>You pay</span><span>Balance {quoteDirection === 'quote-to-base' ? '—' : nativeBalance}</span></div><div className="amount-row"><input value={fromAmount} onChange={e => {setFromAmount(e.target.value);setSwapReview(null);}} placeholder="0.0" inputMode="decimal" aria-label="Amount to swap"/><button className="token-select" onClick={() => setNotice('Token pair ditentukan oleh pool ALMM yang sudah diperiksa pada tab Pools.')}>{poolResult ? (quoteDirection === 'base-to-quote' ? poolResult.baseSymbol : poolResult.quoteSymbol) : fromToken}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Amount in</span><span>{poolResult ? 'Verified pool' : 'Pool belum dipilih'}</span></div></div>
           <div className="switch-wrap"><button className="switch-button" onClick={() => {setFromToken(toToken === 'Select token' ? 'ETH' : toToken);setToToken(fromToken)}} aria-label="Switch tokens"><ArrowDownUp size={18}/></button></div>
-          <div className="amount-panel"><div className="amount-label"><span>You receive</span><span>Balance —</span></div><div className="amount-row"><input value="" readOnly placeholder="0.0" aria-label="Estimated receive amount"/><button className="token-select muted" onClick={() => setNotice('Token list and verified token addresses will be loaded from the GIWA Testnet registry.')}>{toToken}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Estimated amount</span><span>Quote unavailable</span></div></div>
+          <div className="amount-panel"><div className="amount-label"><span>You receive</span><span>Balance —</span></div><div className="amount-row"><input value={swapReview?.output ?? quoteResult?.output ?? ''} readOnly placeholder="0.0" aria-label="Estimated receive amount"/><button className="token-select muted" onClick={() => setNotice('Token pair ditentukan oleh pool ALMM yang sudah diperiksa pada tab Pools.')}>{poolResult ? (quoteDirection === 'base-to-quote' ? poolResult.quoteSymbol : poolResult.baseSymbol) : toToken}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Estimated amount</span><span>{swapReview ? 'Review prepared' : quoteResult ? 'Read-only quote' : 'Quote unavailable'}</span></div></div>
           <div className="trade-details"><div><span>Price</span><b>—</b></div><div><span>Slippage tolerance</span><b>{slippage}%</b></div><div><span>Network fee</span><b>—</b></div><div><span>Route</span><b>Awaiting Ammora SDK</b></div></div>
-          <button className="primary-button" disabled>Swap belum diaktifkan</button>
+          <button className="primary-button" onClick={prepareSwap} disabled={swapActionLoading || !account || !isTestnet || !poolResult}>{swapActionLoading ? 'Preparing…' : 'Prepare swap'}</button>
+          {quoteError && <p className="pool-error" role="alert">{quoteError}</p>}
+          {swapReview && <div className="market-result">
+            <div><span>Pool</span><b>{shortAddress(swapReview.pool)}</b></div>
+            <div><span>Input</span><b>{swapReview.input}</b></div>
+            <div><span>Estimated output</span><b>{swapReview.output}</b></div>
+            <div><span>Minimum received</span><b>{swapReview.minimum}</b></div>
+            <div><span>Approval requirements</span><b>{swapReview.approvals.length ? swapReview.approvals.map(a => `${shortAddress(a.token)} → ${shortAddress(a.spender)} · ${a.amount}`).join('; ') : 'None'}</b></div>
+            <button className="primary-button" onClick={executeSwap} disabled={swapActionLoading}>{swapActionLoading ? 'Waiting for wallet…' : 'Approve & Swap'}</button>
+          </div>}
+          {swapTxHash && <p className="safety-note">Transaction: {swapTxHash}</p>}
           {account && !isTestnet && <button className="secondary-button" onClick={requestTestnetSwitch}>Switch wallet to GIWA Testnet</button>}
-          <div className="safety-note"><LockKeyhole size={13}/> Saldo native ditampilkan secara read-only. Swap menunggu verifikasi route dan pool Ammora.</div>
+          <div className="safety-note"><LockKeyhole size={13}/> Hanya pool ALMM terverifikasi. Approval persis sesuai rencana, quote diperiksa ulang sebelum pengiriman, dan wallet meminta konfirmasi untuk setiap transaksi.</div>
         </div>
         <aside className="side-column"><div className="info-card"><div className="info-icon"><Globe2 size={19}/></div><h3>Built for GIWA</h3><p>A focused trading experience for the GIWA ecosystem, starting on testnet.</p><div className="info-divider"/><div className="info-row"><span>Network</span><b>GIWA Testnet</b></div><div className="info-row"><span>Chain ID</span><b>{GIWA_TESTNET_CHAIN_ID}</b></div><div className="info-row"><span>Wallet status</span><b className={account ? 'good' : ''}>{account ? 'Connected' : 'Not connected'}</b></div><div className="info-row"><span>Network status</span><b className={isTestnet ? 'good' : ''}>{chainLabel}</b></div></div><div className="info-card feature-card"><div className="feature-heading"><Droplets size={18}/><span>Liquidity is coming</span></div><p>Discover pools and manage liquidity positions after the Ammora pool adapters are verified.</p><button className="text-button" onClick={() => setTab('Pools')}>Explore pools <ExternalLink size={14}/></button></div></aside>
       </section>}
