@@ -28,6 +28,7 @@ const ammoraClientOptions = {
 type Tab = 'Swap' | 'Pools' | 'Markets' | 'Portfolio';
 type SwapReview = {
   pool: string;
+  outputToken: string;
   input: string;
   output: string;
   minimum: string;
@@ -258,6 +259,12 @@ export default function App() {
       const inputSymbol = baseForQuote ? poolResult.baseSymbol : poolResult.quoteSymbol;
       const outputSymbol = baseForQuote ? poolResult.quoteSymbol : poolResult.baseSymbol;
       const includedAmountIn = parseUnits(fromAmount, inputDecimals);
+      const inputTokenAddress = baseForQuote ? poolResult.baseToken : poolResult.quoteToken;
+      const outputTokenAddress = baseForQuote ? poolResult.quoteToken : poolResult.baseToken;
+      const inputBalance = await giwaPublicClient.readContract({
+        address: inputTokenAddress, abi: erc20Abi, functionName: 'balanceOf', args: [getAddress(account)],
+      });
+      if (inputBalance < includedAmountIn) throw new Error(`Saldo ${inputSymbol} tidak cukup untuk jumlah yang dimasukkan.`);
       const slippageBps = Math.round(Number(slippage) * 100);
       if (!Number.isInteger(slippageBps) || slippageBps < 0 || slippageBps >= 10000) throw new Error('Slippage tidak valid.');
       const plan = await sdk.planSwapExactInput({
@@ -272,6 +279,7 @@ export default function App() {
       const minimumOut = minOutFromSlippage(plan.quote.amountOut, BigInt(slippageBps));
       setSwapReview({
         pool,
+        outputToken: outputTokenAddress,
         input: `${formatUnits(includedAmountIn, inputDecimals)} ${inputSymbol}`,
         output: `${formatUnits(plan.quote.amountOut, outputDecimals)} ${outputSymbol}`,
         minimum: `${formatUnits(minimumOut, outputDecimals)} ${outputSymbol}`,
@@ -337,6 +345,10 @@ export default function App() {
       }
       const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(window.ethereum as never) });
       const walletAccount = getAddress(account);
+      const outputToken = getAddress(swapReview.outputToken);
+      const outputBalanceBefore = await giwaPublicClient.readContract({
+        address: outputToken, abi: erc20Abi, functionName: 'balanceOf', args: [walletAccount],
+      });
       for (const requirement of plan.approvalRequirements) {
         const allowance = await giwaPublicClient.readContract({
           address: requirement.token,
@@ -371,7 +383,13 @@ export default function App() {
       setSwapTxHash(hash);
       const receipt = await giwaPublicClient.waitForTransactionReceipt({ hash });
       if (receipt.status !== 'success') throw new Error(`Swap transaction reverted: ${hash}`);
-      setNotice(`Swap berhasil dikonfirmasi di GIWA Sepolia: ${hash}`);
+      const outputBalanceAfter = await giwaPublicClient.readContract({
+        address: outputToken, abi: erc20Abi, functionName: 'balanceOf', args: [walletAccount],
+      });
+      if (outputBalanceAfter - outputBalanceBefore < BigInt(swapReview.minimumRaw)) {
+        throw new Error(`Receipt berhasil tetapi kenaikan saldo output tidak mencapai minimum yang direview. Periksa transaksi: ${hash}`);
+      }
+      setNotice(`Swap berhasil; saldo output terverifikasi. Tx: ${hash}`);
       setSwapReview(null);
       await refreshWallet();
     } catch (error) {
