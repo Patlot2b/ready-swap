@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { createPublicClient, defineChain, erc20Abi, formatEther, getAddress, http, isAddress } from 'viem';
-import { ALMMClient, almmFactoryAbi, createAmmoraDeploymentSource, giwaSepoliaAutoRouteDeployment, giwaSepoliaAutoRoutePoolProfiles } from '@ammora-protocol/sdk';
+import { createPublicClient, defineChain, erc20Abi, formatEther, formatUnits, getAddress, http, isAddress, parseUnits } from 'viem';
+import { ALMMClient, almmFactoryAbi, createAmmoraDeploymentSource, giwaSepoliaAutoRouteDeployment, giwaSepoliaAutoRoutePoolProfiles, minOutFromSlippage } from '@ammora-protocol/sdk';
 import { ArrowDownUp, ArrowLeftRight, BarChart3, ChevronDown, CircleHelp, Clock3, Droplets, ExternalLink, Globe2, LayoutGrid, LockKeyhole, Menu, Settings2, ShieldCheck, Wallet, X } from 'lucide-react';
 
 type Eip1193Provider = { request: (args: { method: string; params?: unknown[] }) => Promise<unknown>; on?: (event: string, cb: (...args: unknown[]) => void) => void; removeListener?: (event: string, cb: (...args: unknown[]) => void) => void };
@@ -40,8 +40,13 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [poolAddress, setPoolAddress] = useState('');
   const [poolLoading, setPoolLoading] = useState(false);
-  const [poolResult, setPoolResult] = useState<{ pair: string; binStep: string; activeBin: string; fee: string; status: string } | null>(null);
+  const [poolResult, setPoolResult] = useState<{ pair: string; binStep: string; activeBin: string; fee: string; status: string; baseToken: `0x${string}`; quoteToken: `0x${string}`; baseSymbol: string; quoteSymbol: string; baseDecimals: number; quoteDecimals: number } | null>(null);
   const [poolError, setPoolError] = useState('');
+  const [quoteAmount, setQuoteAmount] = useState('');
+  const [quoteDirection, setQuoteDirection] = useState<'quote-to-base' | 'base-to-quote'>('quote-to-base');
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [quoteError, setQuoteError] = useState('');
+  const [quoteResult, setQuoteResult] = useState<{ input: string; output: string; minimum: string; unfilled: string; fee: string } | null>(null);
 
   const isTestnet = chainId === GIWA_TESTNET_CHAIN_ID;
   const chainLabel = chainId === null ? 'Network not connected' : isTestnet ? 'GIWA Testnet' : `Unsupported network (${chainId})`;
@@ -113,9 +118,11 @@ export default function App() {
       const isCanonicalPool = await giwaPublicClient.readContract({ address: contracts.factory, abi: almmFactoryAbi, functionName: 'isPool', args: [pool] });
       if (!isCanonicalPool) throw new Error('Alamat ini bukan anggota factory ALMM pada deployment GIWA yang dipilih.');
       const state = await sdk.getPoolState();
-      const [baseSymbol, quoteSymbol] = await Promise.all([
+      const [baseSymbol, quoteSymbol, baseDecimals, quoteDecimals] = await Promise.all([
         giwaPublicClient.readContract({ address: state.baseToken, abi: erc20Abi, functionName: 'symbol' }),
         giwaPublicClient.readContract({ address: state.quoteToken, abi: erc20Abi, functionName: 'symbol' }),
+        giwaPublicClient.readContract({ address: state.baseToken, abi: erc20Abi, functionName: 'decimals' }),
+        giwaPublicClient.readContract({ address: state.quoteToken, abi: erc20Abi, functionName: 'decimals' }),
       ]);
       setPoolResult({
         pair: `${baseSymbol} / ${quoteSymbol}`,
@@ -123,11 +130,60 @@ export default function App() {
         activeBin: String(state.activeId),
         fee: `${state.currentFeeBps} bps`,
         status: `${String(state.status)} · factory verified`,
+        baseToken: state.baseToken,
+        quoteToken: state.quoteToken,
+        baseSymbol,
+        quoteSymbol,
+        baseDecimals,
+        quoteDecimals,
       });
+      setQuoteResult(null);
+      setQuoteError('');
     } catch (error) {
       setPoolError(error instanceof Error ? error.message : 'Pool tidak dapat dibaca sebagai ALMM pool.');
     } finally {
       setPoolLoading(false);
+    }
+  }
+
+  async function getSwapQuote() {
+    setQuoteError('');
+    setQuoteResult(null);
+    if (!poolResult || !isAddress(poolAddress)) {
+      setQuoteError('Periksa pool ALMM terlebih dahulu.');
+      return;
+    }
+    if (!/^\\d+(\\.\\d+)?$/.test(quoteAmount) || Number(quoteAmount) <= 0) {
+      setQuoteError('Masukkan jumlah token yang valid dan lebih besar dari nol.');
+      return;
+    }
+    setQuoteLoading(true);
+    try {
+      const pool = getAddress(poolAddress);
+      const contracts = ammoraDeployment.contracts.liquidityMarketMaker;
+      const isCanonicalPool = await giwaPublicClient.readContract({ address: contracts.factory, abi: almmFactoryAbi, functionName: 'isPool', args: [pool] });
+      if (!isCanonicalPool) throw new Error('Pool tidak lagi terverifikasi pada ALMM Factory.');
+      const sdk = new ALMMClient(giwaPublicClient, pool, contracts.positionManager, contracts.binLens, ammoraClientOptions);
+      const baseForQuote = quoteDirection === 'base-to-quote';
+      const inputDecimals = baseForQuote ? poolResult.baseDecimals : poolResult.quoteDecimals;
+      const outputDecimals = baseForQuote ? poolResult.quoteDecimals : poolResult.baseDecimals;
+      const inputSymbol = baseForQuote ? poolResult.baseSymbol : poolResult.quoteSymbol;
+      const outputSymbol = baseForQuote ? poolResult.quoteSymbol : poolResult.baseSymbol;
+      const amountIn = parseUnits(quoteAmount, inputDecimals);
+      const quoted = await sdk.quoteExactInput(amountIn, baseForQuote);
+      const slippageBps = BigInt(Math.round(Number(slippage) * 100));
+      const minimumOut = minOutFromSlippage(quoted.amountOut, slippageBps);
+      setQuoteResult({
+        input: `${formatUnits(amountIn - quoted.amountInLeft, inputDecimals)} ${inputSymbol}`,
+        output: `${formatUnits(quoted.amountOut, outputDecimals)} ${outputSymbol}`,
+        minimum: `${formatUnits(minimumOut, outputDecimals)} ${outputSymbol}`,
+        unfilled: `${formatUnits(quoted.amountInLeft, inputDecimals)} ${inputSymbol}`,
+        fee: `${String(poolResult.fee)} · slippage ${slippage}%`,
+      });
+    } catch (error) {
+      setQuoteError(error instanceof Error ? error.message : 'Quote ALMM gagal dibaca. Coba lagi.');
+    } finally {
+      setQuoteLoading(false);
     }
   }
 
@@ -164,7 +220,7 @@ export default function App() {
         <aside className="side-column"><div className="info-card"><div className="info-icon"><Globe2 size={19}/></div><h3>Built for GIWA</h3><p>A focused trading experience for the GIWA ecosystem, starting on testnet.</p><div className="info-divider"/><div className="info-row"><span>Network</span><b>GIWA Testnet</b></div><div className="info-row"><span>Chain ID</span><b>{GIWA_TESTNET_CHAIN_ID}</b></div><div className="info-row"><span>Wallet status</span><b className={account ? 'good' : ''}>{account ? 'Connected' : 'Not connected'}</b></div><div className="info-row"><span>Network status</span><b className={isTestnet ? 'good' : ''}>{chainLabel}</b></div></div><div className="info-card feature-card"><div className="feature-heading"><Droplets size={18}/><span>Liquidity is coming</span></div><p>Discover pools and manage liquidity positions after the Ammora pool adapters are verified.</p><button className="text-button" onClick={() => setTab('Pools')}>Explore pools <ExternalLink size={14}/></button></div></aside>
       </section>}
 
-      {tab === 'Pools' && <section className="pool-page"><div className="empty-state pool-inspector"><div className="empty-icon"><Droplets size={26}/></div><h2>Inspect an ALMM pool.</h2><p>Masukkan alamat pool GIWA Testnet untuk membaca pasangan token dan kondisi bin secara read-only melalui Ammora SDK.</p><div className="pool-input-row"><input value={poolAddress} onChange={e => setPoolAddress(e.target.value)} placeholder="0x… alamat ALMM pool" aria-label="ALMM pool contract address"/><button className="primary-button" onClick={inspectPool} disabled={poolLoading}>{poolLoading ? 'Memeriksa…' : 'Inspect pool'}</button></div>{poolError && <p className="pool-error" role="alert">{poolError}</p>}{poolResult && <div className="pool-result"><div><span>Token pair</span><b>{poolResult.pair}</b></div><div><span>Bin step</span><b>{poolResult.binStep} bps</b></div><div><span>Active bin</span><b>{poolResult.activeBin}</b></div><div><span>Current fee</span><b>{poolResult.fee}</b></div><div><span>Pool status</span><b>{poolResult.status}</b></div></div>}<div className="pool-readonly-note"><LockKeyhole size={13}/> Pemeriksaan hanya membaca data kontrak. Tidak ada approval atau transaksi.</div></div><div className="pool-boundary"><b>Belum ada pool otomatis yang dipilih.</b><p>Keanggotaan pool pada factory ALMM deployment terpilih diperiksa sebelum membaca state. Pemeriksaan ini tetap tidak menjamin likuiditas tersedia dan tidak mengaktifkan swap atau pengelolaan LP.</p></div></section>}
+      {tab === 'Pools' && <section className="pool-page"><div className="empty-state pool-inspector"><div className="empty-icon"><Droplets size={26}/></div><h2>Inspect an ALMM pool.</h2><p>Masukkan alamat pool GIWA Testnet untuk membaca pasangan token dan kondisi bin secara read-only melalui Ammora SDK.</p><div className="pool-input-row"><input value={poolAddress} onChange={e => setPoolAddress(e.target.value)} placeholder="0x… alamat ALMM pool" aria-label="ALMM pool contract address"/><button className="primary-button" onClick={inspectPool} disabled={poolLoading}>{poolLoading ? 'Memeriksa…' : 'Inspect pool'}</button></div>{poolError && <p className="pool-error" role="alert">{poolError}</p>}{poolResult && <><div className="pool-result"><div><span>Token pair</span><b>{poolResult.pair}</b></div><div><span>Bin step</span><b>{poolResult.binStep} bps</b></div><div><span>Active bin</span><b>{poolResult.activeBin}</b></div><div><span>Current fee</span><b>{poolResult.fee}</b></div><div><span>Pool status</span><b>{poolResult.status}</b></div></div><div className="quote-panel"><h3>Read-only swap quote</h3><p>Simulasi harga dari pool yang sudah diperiksa. Tidak ada approval atau transaksi.</p><div className="quote-direction"><button className={quoteDirection === 'quote-to-base' ? 'selected' : ''} onClick={() => {setQuoteDirection('quote-to-base');setQuoteResult(null)}}>{poolResult.quoteSymbol} → {poolResult.baseSymbol}</button><button className={quoteDirection === 'base-to-quote' ? 'selected' : ''} onClick={() => {setQuoteDirection('base-to-quote');setQuoteResult(null)}}>{poolResult.baseSymbol} → {poolResult.quoteSymbol}</button></div><label className="quote-label" htmlFor="quote-amount">Input amount ({quoteDirection === 'base-to-quote' ? poolResult.baseSymbol : poolResult.quoteSymbol})</label><input id="quote-amount" className="quote-amount" value={quoteAmount} onChange={e => setQuoteAmount(e.target.value)} placeholder="0.0" inputMode="decimal"/><button className="primary-button quote-button" onClick={getSwapQuote} disabled={quoteLoading}>{quoteLoading ? 'Calculating quote…' : 'Get quote'}</button>{quoteError && <p className="pool-error" role="alert">{quoteError}</p>}{quoteResult && <div className="quote-result"><div><span>Input used</span><b>{quoteResult.input}</b></div><div><span>Estimated output</span><b>{quoteResult.output}</b></div><div><span>Minimum output</span><b>{quoteResult.minimum}</b></div><div><span>Unfilled input</span><b>{quoteResult.unfilled}</b></div><div><span>Pool fee / slippage</span><b>{quoteResult.fee}</b></div></div>}{quoteResult && quoteResult.unfilled.split(' ')[0] !== '0' && <p className="pool-error">Pool tidak dapat mengisi seluruh input pada rentang likuiditas saat ini. Quote ini tidak boleh dieksekusi sebagai swap penuh.</p>}</div></>}<div className="pool-readonly-note"><LockKeyhole size={13}/> Pemeriksaan hanya membaca data kontrak. Tidak ada approval atau transaksi.</div></div><div className="pool-boundary"><b>Belum ada pool otomatis yang dipilih.</b><p>Keanggotaan pool pada factory ALMM deployment terpilih diperiksa sebelum membaca state. Pemeriksaan ini tetap tidak menjamin likuiditas tersedia dan tidak mengaktifkan swap atau pengelolaan LP.</p></div></section>}
       {tab === 'Markets' && <section className="empty-state"><div className="empty-icon"><BarChart3 size={26}/></div><h2>Find your next market.</h2><p>Token pairs, prices, volume, and charts will be shown when a reliable GIWA Testnet market data source is connected.</p></section>}
       {tab === 'Portfolio' && <section className="empty-state"><div className="empty-icon"><LayoutGrid size={26}/></div><h2>Your assets, in one place.</h2><p>Connect a wallet to prepare your portfolio view. Token balances and LP positions will populate after their on-chain data sources are integrated.</p>{!account && <button className="primary-button compact" onClick={connectWallet}>Connect wallet</button>}</section>}
 
