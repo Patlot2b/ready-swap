@@ -239,6 +239,63 @@ export default function App() {
     }
   }
 
+  async function wrapEthForSwap() {
+    setQuoteError('');
+    if (!account || !isTestnet || !window.ethereum || !poolResult
+      || poolResult.quoteToken.toLowerCase() !== GIWA_WETH_ADDRESS.toLowerCase()
+      || quoteDirection !== 'quote-to-base') {
+      setQuoteError('Wrap ETH hanya tersedia untuk input WETH pada pasangan TAMM/WETH yang telah diperiksa.');
+      return;
+    }
+    if (!/^\\d+(\\.\\d+)?$/.test(fromAmount) || Number(fromAmount) <= 0) {
+      setQuoteError('Masukkan jumlah ETH yang valid untuk dibungkus.');
+      return;
+    }
+    setSwapActionLoading(true);
+    try {
+      const [activeChain, activeAccounts] = await Promise.all([
+        window.ethereum.request({ method: 'eth_chainId' }) as Promise<string>,
+        window.ethereum.request({ method: 'eth_accounts' }) as Promise<string[]>,
+      ]);
+      if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID
+        || activeAccounts[0]?.toLowerCase() !== account.toLowerCase()) {
+        throw new Error('Wallet harus tetap pada GIWA Sepolia dengan akun yang sama.');
+      }
+      const weth = getAddress(GIWA_WETH_ADDRESS);
+      const [code, symbol, decimals] = await Promise.all([
+        giwaPublicClient.getBytecode({ address: weth }),
+        giwaPublicClient.readContract({ address: weth, abi: erc20Abi, functionName: 'symbol' }),
+        giwaPublicClient.readContract({ address: weth, abi: erc20Abi, functionName: 'decimals' }),
+      ]);
+      if (!code || code === '0x' || symbol !== 'WETH' || decimals !== poolResult.quoteDecimals) {
+        throw new Error('Kontrak WETH tidak cocok dengan metadata pool yang diperiksa. Wrap dibatalkan.');
+      }
+      const amount = parseUnits(fromAmount, decimals);
+      const nativeBalanceWei = await giwaPublicClient.getBalance({ address: getAddress(account) });
+      if (nativeBalanceWei < amount) throw new Error('Saldo ETH tidak cukup untuk jumlah wrap ini, belum termasuk gas.');
+      const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(window.ethereum as never) });
+      const hash = await wallet.writeContract({
+        account: getAddress(account),
+        chain: giwaPublicClient.chain,
+        address: weth,
+        abi: [{ type: 'function', name: 'deposit', stateMutability: 'payable', inputs: [], outputs: [] }],
+        functionName: 'deposit',
+        value: amount,
+      });
+      const receipt = await giwaPublicClient.waitForTransactionReceipt({ hash });
+      if (receipt.status !== 'success') throw new Error(`Wrap ETH gagal: ${hash}`);
+      const wrappedBalance = await giwaPublicClient.readContract({
+        address: weth, abi: erc20Abi, functionName: 'balanceOf', args: [getAddress(account)],
+      });
+      setNotice(`ETH berhasil dibungkus. Saldo WETH sekarang ${formatUnits(wrappedBalance, decimals)} WETH.`);
+      await refreshWallet();
+    } catch (error) {
+      setQuoteError(error instanceof Error ? error.message : 'Wrap ETH dibatalkan atau gagal.');
+    } finally {
+      setSwapActionLoading(false);
+    }
+  }
+
   async function prepareSwap() {
     setQuoteError('');
     setSwapReview(null);
@@ -463,7 +520,8 @@ export default function App() {
         <div className="swap-card">
           <div className="card-top"><div><h2>Swap</h2><p>Exchange tokens instantly</p></div><button className="icon-button" onClick={() => setSettingsOpen(!settingsOpen)} aria-label="Swap settings"><Settings2 size={19}/></button></div>
           {settingsOpen && <div className="settings-panel"><label>Slippage tolerance</label><div className="slippage-options">{['0.1','0.5','1.0'].map(v => <button key={v} className={slippage === v ? 'selected' : ''} onClick={() => setSlippage(v)}>{v}%</button>)}</div><p>Quotes and transaction settings will be supplied by the verified Ammora integration.</p></div>}
-          <div className="amount-panel"><div className="amount-label"><span>You pay</span><span>Balance {quoteDirection === 'quote-to-base' ? '—' : nativeBalance}</span></div><div className="amount-row"><input value={fromAmount} onChange={e => {setFromAmount(e.target.value);setSwapReview(null);}} placeholder="0.0" inputMode="decimal" aria-label="Amount to swap"/><button className="token-select" onClick={() => setNotice('Token pair ditentukan oleh pool ALMM yang sudah diperiksa pada tab Pools.')}>{poolResult ? (quoteDirection === 'base-to-quote' ? poolResult.baseSymbol : poolResult.quoteSymbol) : fromToken}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Amount in</span><span>{poolResult ? 'Verified pool' : 'Pool belum dipilih'}</span></div></div>
+          <div className="amount-panel"><div className="amount-label"><span>You pay</span><span>Balance {quoteDirection === 'quote-to-base' ? nativeBalance : '—'}</span></div><div className="amount-row"><input value={fromAmount} onChange={e => {setFromAmount(e.target.value);setSwapReview(null);}} placeholder="0.0" inputMode="decimal" aria-label="Amount to swap"/><button className="token-select" onClick={() => setNotice('Token pair ditentukan oleh pool ALMM yang sudah diperiksa pada tab Pools.')}>{poolResult ? (quoteDirection === 'base-to-quote' ? poolResult.baseSymbol : poolResult.quoteSymbol) : fromToken}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Amount in</span><span>{poolResult ? 'Verified pool' : 'Pool belum dipilih'}</span></div></div>
+          {poolResult && poolResult.quoteToken.toLowerCase() === GIWA_WETH_ADDRESS.toLowerCase() && quoteDirection === 'quote-to-base' && <button className="secondary-button" onClick={wrapEthForSwap} disabled={swapActionLoading || !account || !isTestnet}>{swapActionLoading ? 'Wrapping…' : 'Wrap ETH → WETH'}</button>}
           <div className="switch-wrap"><button className="switch-button" onClick={() => {setQuoteDirection(quoteDirection === 'quote-to-base' ? 'base-to-quote' : 'quote-to-base');setSwapReview(null);setQuoteResult(null)}} aria-label="Switch tokens"><ArrowDownUp size={18}/></button></div>
           <div className="amount-panel"><div className="amount-label"><span>You receive</span><span>Balance —</span></div><div className="amount-row"><input value={swapReview?.output ?? quoteResult?.output ?? ''} readOnly placeholder="0.0" aria-label="Estimated receive amount"/><button className="token-select muted" onClick={() => setNotice('Token pair ditentukan oleh pool ALMM yang sudah diperiksa pada tab Pools.')}>{poolResult ? (quoteDirection === 'base-to-quote' ? poolResult.quoteSymbol : poolResult.baseSymbol) : toToken}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Estimated amount</span><span>{swapReview ? 'Review prepared' : quoteResult ? 'Read-only quote' : 'Quote unavailable'}</span></div></div>
           <div className="trade-details"><div><span>Price</span><b>—</b></div><div><span>Slippage tolerance</span><b>{slippage}%</b></div><div><span>Network fee</span><b>—</b></div><div><span>Route</span><b>Awaiting Ammora SDK</b></div></div>
