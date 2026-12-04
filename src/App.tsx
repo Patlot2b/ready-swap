@@ -1,11 +1,26 @@
 import { useEffect, useMemo, useState } from 'react';
-import { formatEther } from 'viem';
+import { createPublicClient, defineChain, erc20Abi, formatEther, getAddress, http, isAddress } from 'viem';
+import { ALMMClient, createAmmoraDeploymentSource, giwaSepoliaAutoRouteDeployment, giwaSepoliaAutoRoutePoolProfiles } from '@ammora-protocol/sdk';
 import { ArrowDownUp, ArrowLeftRight, BarChart3, ChevronDown, CircleHelp, Clock3, Droplets, ExternalLink, Globe2, LayoutGrid, LockKeyhole, Menu, Settings2, ShieldCheck, Wallet, X } from 'lucide-react';
 
 type Eip1193Provider = { request: (args: { method: string; params?: unknown[] }) => Promise<unknown>; on?: (event: string, cb: (...args: unknown[]) => void) => void; removeListener?: (event: string, cb: (...args: unknown[]) => void) => void };
 declare global { interface Window { ethereum?: Eip1193Provider } }
 const GIWA_TESTNET_CHAIN_ID = 91342;
 const GIWA_TESTNET_HEX = `0x${GIWA_TESTNET_CHAIN_ID.toString(16)}`;
+const ammoraDeployment = giwaSepoliaAutoRouteDeployment;
+const giwaPublicClient = createPublicClient({
+  chain: defineChain({
+    id: ammoraDeployment.chain.id,
+    name: ammoraDeployment.chain.name,
+    nativeCurrency: ammoraDeployment.chain.nativeCurrency,
+    rpcUrls: { default: { http: ammoraDeployment.chain.rpcUrls } },
+  }),
+  transport: http('https://sepolia-rpc.giwa.io', { retryCount: 0 }),
+});
+const ammoraClientOptions = {
+  deploymentSource: createAmmoraDeploymentSource([ammoraDeployment]),
+  factoryProfiles: giwaSepoliaAutoRoutePoolProfiles,
+};
 type Tab = 'Swap' | 'Pools' | 'Markets' | 'Portfolio';
 
 function shortAddress(value: string) { return `${value.slice(0, 6)}…${value.slice(-4)}`; }
@@ -23,6 +38,10 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notice, setNotice] = useState('Connect your wallet to get started on GIWA Testnet.');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [poolAddress, setPoolAddress] = useState('');
+  const [poolLoading, setPoolLoading] = useState(false);
+  const [poolResult, setPoolResult] = useState<{ pair: string; binStep: string; activeBin: string; fee: string; status: string } | null>(null);
+  const [poolError, setPoolError] = useState('');
 
   const isTestnet = chainId === GIWA_TESTNET_CHAIN_ID;
   const chainLabel = chainId === null ? 'Network not connected' : isTestnet ? 'GIWA Testnet' : `Unsupported network (${chainId})`;
@@ -79,6 +98,37 @@ export default function App() {
     } catch { setNotice('Could not switch automatically. Add GIWA Testnet using its official network details in your wallet, then reconnect.'); }
   }
 
+  async function inspectPool() {
+    setPoolError('');
+    setPoolResult(null);
+    if (!isAddress(poolAddress)) {
+      setPoolError('Masukkan alamat kontrak pool yang valid.');
+      return;
+    }
+    setPoolLoading(true);
+    try {
+      const pool = getAddress(poolAddress);
+      const contracts = ammoraDeployment.contracts.liquidityMarketMaker;
+      const sdk = new ALMMClient(giwaPublicClient, pool, contracts.positionManager, contracts.binLens, ammoraClientOptions);
+      const state = await sdk.getPoolState();
+      const [baseSymbol, quoteSymbol] = await Promise.all([
+        giwaPublicClient.readContract({ address: state.baseToken, abi: erc20Abi, functionName: 'symbol' }),
+        giwaPublicClient.readContract({ address: state.quoteToken, abi: erc20Abi, functionName: 'symbol' }),
+      ]);
+      setPoolResult({
+        pair: `${baseSymbol} / ${quoteSymbol}`,
+        binStep: String(state.binStepBps),
+        activeBin: String(state.activeId),
+        fee: `${state.currentFeeBps} bps`,
+        status: String(state.status),
+      });
+    } catch (error) {
+      setPoolError(error instanceof Error ? error.message : 'Pool tidak dapat dibaca sebagai ALMM pool.');
+    } finally {
+      setPoolLoading(false);
+    }
+  }
+
   const navItems: { name: Tab; icon: typeof ArrowLeftRight }[] = [
     { name: 'Swap', icon: ArrowLeftRight }, { name: 'Pools', icon: Droplets }, { name: 'Markets', icon: BarChart3 }, { name: 'Portfolio', icon: LayoutGrid },
   ];
@@ -112,7 +162,7 @@ export default function App() {
         <aside className="side-column"><div className="info-card"><div className="info-icon"><Globe2 size={19}/></div><h3>Built for GIWA</h3><p>A focused trading experience for the GIWA ecosystem, starting on testnet.</p><div className="info-divider"/><div className="info-row"><span>Network</span><b>GIWA Testnet</b></div><div className="info-row"><span>Chain ID</span><b>{GIWA_TESTNET_CHAIN_ID}</b></div><div className="info-row"><span>Wallet status</span><b className={account ? 'good' : ''}>{account ? 'Connected' : 'Not connected'}</b></div><div className="info-row"><span>Network status</span><b className={isTestnet ? 'good' : ''}>{chainLabel}</b></div></div><div className="info-card feature-card"><div className="feature-heading"><Droplets size={18}/><span>Liquidity is coming</span></div><p>Discover pools and manage liquidity positions after the Ammora pool adapters are verified.</p><button className="text-button" onClick={() => setTab('Pools')}>Explore pools <ExternalLink size={14}/></button></div></aside>
       </section>}
 
-      {tab === 'Pools' && <section className="empty-state"><div className="empty-icon"><Droplets size={26}/></div><h2>Liquidity, made accessible.</h2><p>Pool discovery and add/remove liquidity will appear here after Ammora pool types, deployed contracts, and SDK methods are verified for GIWA Testnet.</p><button className="secondary-button" onClick={() => setNotice('Liquidity actions are not enabled yet. No approvals or transactions can be submitted.')}>Why is this unavailable?</button></section>}
+      {tab === 'Pools' && <section className="pool-page"><div className="empty-state pool-inspector"><div className="empty-icon"><Droplets size={26}/></div><h2>Inspect an ALMM pool.</h2><p>Masukkan alamat pool GIWA Testnet untuk membaca pasangan token dan kondisi bin secara read-only melalui Ammora SDK.</p><div className="pool-input-row"><input value={poolAddress} onChange={e => setPoolAddress(e.target.value)} placeholder="0x… alamat ALMM pool" aria-label="ALMM pool contract address"/><button className="primary-button" onClick={inspectPool} disabled={poolLoading}>{poolLoading ? 'Memeriksa…' : 'Inspect pool'}</button></div>{poolError && <p className="pool-error" role="alert">{poolError}</p>}{poolResult && <div className="pool-result"><div><span>Token pair</span><b>{poolResult.pair}</b></div><div><span>Bin step</span><b>{poolResult.binStep} bps</b></div><div><span>Active bin</span><b>{poolResult.activeBin}</b></div><div><span>Current fee</span><b>{poolResult.fee}</b></div><div><span>Pool status</span><b>{poolResult.status}</b></div></div>}<div className="pool-readonly-note"><LockKeyhole size={13}/> Pemeriksaan hanya membaca data kontrak. Tidak ada approval atau transaksi.</div></div><div className="pool-boundary"><b>Belum ada pool otomatis yang dipilih.</b><p>Inspeksi ini tidak membuat pool, tidak menjamin likuiditas tersedia, dan belum mengaktifkan swap atau pengelolaan LP.</p></div></section>}
       {tab === 'Markets' && <section className="empty-state"><div className="empty-icon"><BarChart3 size={26}/></div><h2>Find your next market.</h2><p>Token pairs, prices, volume, and charts will be shown when a reliable GIWA Testnet market data source is connected.</p></section>}
       {tab === 'Portfolio' && <section className="empty-state"><div className="empty-icon"><LayoutGrid size={26}/></div><h2>Your assets, in one place.</h2><p>Connect a wallet to prepare your portfolio view. Token balances and LP positions will populate after their on-chain data sources are integrated.</p>{!account && <button className="primary-button compact" onClick={connectWallet}>Connect wallet</button>}</section>}
 
