@@ -56,6 +56,7 @@ npm run build
 ## Project structure
 
 - `src/App.tsx` — application shell and wallet/network guard
+- `src/tokenRegistry.ts` — GIWA Sepolia token registry and activation status
 - `src/styles.css` — responsive UI
 - `docs/architecture.md` — application architecture and release gates
 - `docs/ammora-integration.md` — verified SDK scope and integration sequence
