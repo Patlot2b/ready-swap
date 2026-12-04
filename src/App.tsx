@@ -55,8 +55,8 @@ export default function App() {
   const [poolResult, setPoolResult] = useState<{ pair: string; binStep: string; activeBin: string; fee: string; status: string; baseToken: `0x${string}`; quoteToken: `0x${string}`; baseSymbol: string; quoteSymbol: string; baseDecimals: number; quoteDecimals: number } | null>(null);
   const [poolError, setPoolError] = useState('');
   // Canonical ALMM order: GIWA WETH (0x42...) is below READY (0xcd...).
-  const [marketBase, setMarketBase] = useState(GIWA_WETH_ADDRESS);
-  const [marketQuote, setMarketQuote] = useState(READY_TOKEN_ADDRESS);
+  const [marketBase, setMarketBase] = useState<string>(GIWA_WETH_ADDRESS);
+  const [marketQuote, setMarketQuote] = useState<string>(READY_TOKEN_ADDRESS);
   const [marketBinStep, setMarketBinStep] = useState('10');
   const [marketLoading, setMarketLoading] = useState(false);
   const [marketError, setMarketError] = useState('');
