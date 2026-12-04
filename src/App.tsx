@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { formatEther } from 'viem';
 import { ArrowDownUp, ArrowLeftRight, BarChart3, ChevronDown, CircleHelp, Clock3, Droplets, ExternalLink, Globe2, LayoutGrid, LockKeyhole, Menu, Settings2, ShieldCheck, Wallet, X } from 'lucide-react';
 
 type Eip1193Provider = { request: (args: { method: string; params?: unknown[] }) => Promise<unknown>; on?: (event: string, cb: (...args: unknown[]) => void) => void; removeListener?: (event: string, cb: (...args: unknown[]) => void) => void };
@@ -13,6 +14,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('Swap');
   const [account, setAccount] = useState('');
   const [chainId, setChainId] = useState<number | null>(null);
+  const [nativeBalance, setNativeBalance] = useState('—');
   const [connecting, setConnecting] = useState(false);
   const [fromAmount, setFromAmount] = useState('');
   const [fromToken, setFromToken] = useState('GIWA');
@@ -34,6 +36,12 @@ export default function App() {
       ]);
       setAccount(accounts[0] ?? '');
       setChainId(Number.parseInt(chain, 16));
+      if (accounts[0] && Number.parseInt(chain, 16) === GIWA_TESTNET_CHAIN_ID) {
+        const rawBalance = await window.ethereum.request({ method: 'eth_getBalance', params: [accounts[0], 'latest'] }) as string;
+        setNativeBalance(`${Number(formatEther(BigInt(rawBalance))).toFixed(5)} ETH`);
+      } else {
+        setNativeBalance('—');
+      }
     } catch { setNotice('Unable to read wallet state. Please check your wallet.'); }
   }
 
@@ -72,7 +80,6 @@ export default function App() {
 
   const parsedAmount = Number(fromAmount);
   const amountValid = Number.isFinite(parsedAmount) && parsedAmount > 0;
-  const canTrade = Boolean(account && isTestnet && amountValid && toToken !== 'Select token');
   const navItems: { name: Tab; icon: typeof ArrowLeftRight }[] = [
     { name: 'Swap', icon: ArrowLeftRight }, { name: 'Pools', icon: Droplets }, { name: 'Markets', icon: BarChart3 }, { name: 'Portfolio', icon: LayoutGrid },
   ];
@@ -95,13 +102,13 @@ export default function App() {
         <div className="swap-card">
           <div className="card-top"><div><h2>Swap</h2><p>Exchange tokens instantly</p></div><button className="icon-button" onClick={() => setSettingsOpen(!settingsOpen)} aria-label="Swap settings"><Settings2 size={19}/></button></div>
           {settingsOpen && <div className="settings-panel"><label>Slippage tolerance</label><div className="slippage-options">{['0.1','0.5','1.0'].map(v => <button key={v} className={slippage === v ? 'selected' : ''} onClick={() => setSlippage(v)}>{v}%</button>)}</div><p>Quotes and transaction settings will be supplied by the verified Ammora integration.</p></div>}
-          <div className="amount-panel"><div className="amount-label"><span>You pay</span><span>Balance —</span></div><div className="amount-row"><input value={fromAmount} onChange={e => setFromAmount(e.target.value)} placeholder="0.0" inputMode="decimal" aria-label="Amount to swap"/><button className="token-select" onClick={() => setNotice('Token registry is not connected yet. Token selection will use verified GIWA Testnet assets.')}>{fromToken}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Enter an amount</span><span>GIWA Testnet</span></div></div>
+          <div className="amount-panel"><div className="amount-label"><span>You pay</span><span>Balance {nativeBalance}</span></div><div className="amount-row"><input value={fromAmount} onChange={e => setFromAmount(e.target.value)} placeholder="0.0" inputMode="decimal" aria-label="Amount to swap"/><button className="token-select" onClick={() => setNotice('Token registry is not connected yet. Token selection will use verified GIWA Testnet assets.')}>{fromToken}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Enter an amount</span><span>GIWA Testnet</span></div></div>
           <div className="switch-wrap"><button className="switch-button" onClick={() => {setFromToken(toToken === 'Select token' ? 'GIWA' : toToken);setToToken(fromToken)}} aria-label="Switch tokens"><ArrowDownUp size={18}/></button></div>
           <div className="amount-panel"><div className="amount-label"><span>You receive</span><span>Balance —</span></div><div className="amount-row"><input value="" readOnly placeholder="0.0" aria-label="Estimated receive amount"/><button className="token-select muted" onClick={() => setNotice('Token list and verified token addresses will be loaded from the GIWA Testnet registry.')}>{toToken}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Estimated amount</span><span>Quote unavailable</span></div></div>
           <div className="trade-details"><div><span>Price</span><b>—</b></div><div><span>Slippage tolerance</span><b>{slippage}%</b></div><div><span>Network fee</span><b>—</b></div><div><span>Route</span><b>Awaiting Ammora SDK</b></div></div>
-          <button className="primary-button" disabled={!canTrade} onClick={() => setNotice('Trading is safely disabled until Ammora SDK quote, route, approval and transaction methods are verified and integrated.')}>{!account ? 'Connect wallet' : !isTestnet ? 'Switch to GIWA Testnet' : !amountValid ? 'Enter an amount' : toToken === 'Select token' ? 'Select a token' : 'Swap'}{account && !isTestnet && <ExternalLink size={16}/>}</button>
+          <button className="primary-button" disabled>Swap belum diaktifkan</button>
           {account && !isTestnet && <button className="secondary-button" onClick={requestTestnetSwitch}>Switch wallet to GIWA Testnet</button>}
-          <div className="safety-note"><LockKeyhole size={13}/> Transactions remain disabled until the Ammora SDK integration is verified.</div>
+          <div className="safety-note"><LockKeyhole size={13}/> Saldo native ditampilkan secara read-only. Swap menunggu verifikasi route dan pool Ammora.</div>
         </div>
         <aside className="side-column"><div className="info-card"><div className="info-icon"><Globe2 size={19}/></div><h3>Built for GIWA</h3><p>A focused trading experience for the GIWA ecosystem, starting on testnet.</p><div className="info-divider"/><div className="info-row"><span>Network</span><b>GIWA Testnet</b></div><div className="info-row"><span>Chain ID</span><b>{GIWA_TESTNET_CHAIN_ID}</b></div><div className="info-row"><span>Wallet status</span><b className={account ? 'good' : ''}>{account ? 'Connected' : 'Not connected'}</b></div><div className="info-row"><span>Network status</span><b className={isTestnet ? 'good' : ''}>{chainLabel}</b></div></div><div className="info-card feature-card"><div className="feature-heading"><Droplets size={18}/><span>Liquidity is coming</span></div><p>Discover pools and manage liquidity positions after the Ammora pool adapters are verified.</p><button className="text-button" onClick={() => setTab('Pools')}>Explore pools <ExternalLink size={14}/></button></div></aside>
       </section>}
