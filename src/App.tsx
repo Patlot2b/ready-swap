@@ -130,6 +130,8 @@ export default function App() {
   async function inspectPool() {
     setPoolError('');
     setPoolResult(null);
+    setSwapReview(null);
+    setQuoteResult(null);
     if (!isAddress(poolAddress)) {
       setPoolError('Masukkan alamat kontrak pool yang valid.');
       return;
@@ -173,6 +175,9 @@ export default function App() {
   async function discoverMarket() {
     setMarketError('');
     setMarketResult(null);
+    setPoolResult(null);
+    setSwapReview(null);
+    setQuoteResult(null);
     if (!isAddress(marketBase) || !isAddress(marketQuote)) {
       setMarketError('Masukkan kedua alamat token ERC-20 yang valid.');
       return;
@@ -294,6 +299,14 @@ export default function App() {
     }
     setSwapActionLoading(true);
     try {
+      const [activeChain, activeAccounts] = await Promise.all([
+        window.ethereum.request({ method: 'eth_chainId' }) as Promise<string>,
+        window.ethereum.request({ method: 'eth_accounts' }) as Promise<string[]>,
+      ]);
+      if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID
+        || activeAccounts[0]?.toLowerCase() !== account.toLowerCase()) {
+        throw new Error('Wallet account atau network berubah. Sambungkan kembali ke GIWA Sepolia dan siapkan ulang swap.');
+      }
       const pool = getAddress(swapReview.pool);
       const contracts = ammoraDeployment.contracts.liquidityMarketMaker;
       const canonical = await giwaPublicClient.readContract({ address: contracts.factory, abi: almmFactoryAbi, functionName: 'isPool', args: [pool] });
@@ -435,7 +448,7 @@ export default function App() {
           <div className="card-top"><div><h2>Swap</h2><p>Exchange tokens instantly</p></div><button className="icon-button" onClick={() => setSettingsOpen(!settingsOpen)} aria-label="Swap settings"><Settings2 size={19}/></button></div>
           {settingsOpen && <div className="settings-panel"><label>Slippage tolerance</label><div className="slippage-options">{['0.1','0.5','1.0'].map(v => <button key={v} className={slippage === v ? 'selected' : ''} onClick={() => setSlippage(v)}>{v}%</button>)}</div><p>Quotes and transaction settings will be supplied by the verified Ammora integration.</p></div>}
           <div className="amount-panel"><div className="amount-label"><span>You pay</span><span>Balance {quoteDirection === 'quote-to-base' ? '—' : nativeBalance}</span></div><div className="amount-row"><input value={fromAmount} onChange={e => {setFromAmount(e.target.value);setSwapReview(null);}} placeholder="0.0" inputMode="decimal" aria-label="Amount to swap"/><button className="token-select" onClick={() => setNotice('Token pair ditentukan oleh pool ALMM yang sudah diperiksa pada tab Pools.')}>{poolResult ? (quoteDirection === 'base-to-quote' ? poolResult.baseSymbol : poolResult.quoteSymbol) : fromToken}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Amount in</span><span>{poolResult ? 'Verified pool' : 'Pool belum dipilih'}</span></div></div>
-          <div className="switch-wrap"><button className="switch-button" onClick={() => {setFromToken(toToken === 'Select token' ? 'ETH' : toToken);setToToken(fromToken)}} aria-label="Switch tokens"><ArrowDownUp size={18}/></button></div>
+          <div className="switch-wrap"><button className="switch-button" onClick={() => {setQuoteDirection(quoteDirection === 'quote-to-base' ? 'base-to-quote' : 'quote-to-base');setSwapReview(null);setQuoteResult(null)}} aria-label="Switch tokens"><ArrowDownUp size={18}/></button></div>
           <div className="amount-panel"><div className="amount-label"><span>You receive</span><span>Balance —</span></div><div className="amount-row"><input value={swapReview?.output ?? quoteResult?.output ?? ''} readOnly placeholder="0.0" aria-label="Estimated receive amount"/><button className="token-select muted" onClick={() => setNotice('Token pair ditentukan oleh pool ALMM yang sudah diperiksa pada tab Pools.')}>{poolResult ? (quoteDirection === 'base-to-quote' ? poolResult.quoteSymbol : poolResult.baseSymbol) : toToken}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Estimated amount</span><span>{swapReview ? 'Review prepared' : quoteResult ? 'Read-only quote' : 'Quote unavailable'}</span></div></div>
           <div className="trade-details"><div><span>Price</span><b>—</b></div><div><span>Slippage tolerance</span><b>{slippage}%</b></div><div><span>Network fee</span><b>—</b></div><div><span>Route</span><b>Awaiting Ammora SDK</b></div></div>
           <button className="primary-button" onClick={prepareSwap} disabled={swapActionLoading || !account || !isTestnet || !poolResult}>{swapActionLoading ? 'Preparing…' : 'Prepare swap'}</button>
