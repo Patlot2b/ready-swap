@@ -20,7 +20,7 @@ A standalone decentralized exchange interface for **GIWA Sepolia Testnet**, usin
 
 ## Important integration boundary
 
-Market discovery checks a supplied pair and bin step; it is not a global market index. Swap planning is limited to a factory-verified ALMM pool, requires a full fill, and rechecks the quote and approval targets before the wallet signing step. The app never stores a private key. The user must review and confirm each approval and swap in their wallet. No liquidity write UI is enabled. A successful build does not prove a live TAMM/WETH pool exists or that the token passes Ammora policy. See [Ammora integration notes](docs/ammora-integration.md).
+Market discovery checks a supplied pair and bin step; it is not a global market index. Swap planning is limited to a factory-verified ALMM pool, requires a full fill, and rechecks the quote and approval targets before the wallet signing step. The app never stores a private key. The user must review and confirm each approval and swap in their wallet. No liquidity write UI is enabled. A successful build does not prove a live READY/WETH pool exists or that READY passes Ammora policy. See [Ammora integration notes](docs/ammora-integration.md).
 
 ## GIWA Testnet
 
