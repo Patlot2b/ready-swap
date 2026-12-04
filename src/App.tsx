@@ -153,7 +153,7 @@ export default function App() {
       setQuoteError('Periksa pool ALMM terlebih dahulu.');
       return;
     }
-    if (!/^\\d+(\\.\\d+)?$/.test(quoteAmount) || Number(quoteAmount) <= 0) {
+    if (!/^\d+(\.\d+)?$/.test(quoteAmount) || Number(quoteAmount) <= 0) {
       setQuoteError('Masukkan jumlah token yang valid dan lebih besar dari nol.');
       return;
     }
