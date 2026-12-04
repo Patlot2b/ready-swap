@@ -1,0 +1,117 @@
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowDownUp, ArrowLeftRight, BarChart3, ChevronDown, CircleHelp, Clock3, Droplets, ExternalLink, Globe2, LayoutGrid, LockKeyhole, Menu, Plus, Settings2, ShieldCheck, Wallet, X } from 'lucide-react';
+
+type Eip1193Provider = { request: (args: { method: string; params?: unknown[] }) => Promise<unknown>; on?: (event: string, cb: (...args: unknown[]) => void) => void; removeListener?: (event: string, cb: (...args: unknown[]) => void) => void };
+declare global { interface Window { ethereum?: Eip1193Provider } }
+const GIWA_TESTNET_CHAIN_ID = 91342;
+const GIWA_TESTNET_HEX = `0x${GIWA_TESTNET_CHAIN_ID.toString(16)}`;
+type Tab = 'Swap' | 'Pools' | 'Markets' | 'Portfolio';
+
+function shortAddress(value: string) { return `${value.slice(0, 6)}…${value.slice(-4)}`; }
+
+export default function App() {
+  const [tab, setTab] = useState<Tab>('Swap');
+  const [account, setAccount] = useState('');
+  const [chainId, setChainId] = useState<number | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  const [fromAmount, setFromAmount] = useState('');
+  const [fromToken, setFromToken] = useState('GIWA');
+  const [toToken, setToToken] = useState('Select token');
+  const [slippage, setSlippage] = useState('0.5');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [notice, setNotice] = useState('Connect your wallet to get started on GIWA Testnet.');
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const isTestnet = chainId === GIWA_TESTNET_CHAIN_ID;
+  const chainLabel = chainId === null ? 'Network not connected' : isTestnet ? 'GIWA Testnet' : `Unsupported network (${chainId})`;
+
+  async function refreshWallet() {
+    if (!window.ethereum) return;
+    try {
+      const [accounts, chain] = await Promise.all([
+        window.ethereum.request({ method: 'eth_accounts' }) as Promise<string[]>,
+        window.ethereum.request({ method: 'eth_chainId' }) as Promise<string>,
+      ]);
+      setAccount(accounts[0] ?? '');
+      setChainId(Number.parseInt(chain, 16));
+    } catch { setNotice('Unable to read wallet state. Please check your wallet.'); }
+  }
+
+  useEffect(() => {
+    void refreshWallet();
+    const onAccounts = () => void refreshWallet();
+    const onChain = () => void refreshWallet();
+    window.ethereum?.on?.('accountsChanged', onAccounts);
+    window.ethereum?.on?.('chainChanged', onChain);
+    return () => {
+      window.ethereum?.removeListener?.('accountsChanged', onAccounts);
+      window.ethereum?.removeListener?.('chainChanged', onChain);
+    };
+  }, []);
+
+  async function connectWallet() {
+    if (!window.ethereum) { setNotice('No EVM wallet detected. Install MetaMask or another injected wallet.'); return; }
+    setConnecting(true);
+    try {
+      const accounts = await window.ethereum.request({ method: 'eth_requestAccounts' }) as string[];
+      const chain = await window.ethereum.request({ method: 'eth_chainId' }) as string;
+      setAccount(accounts[0] ?? '');
+      setChainId(Number.parseInt(chain, 16));
+      setNotice(Number.parseInt(chain, 16) === GIWA_TESTNET_CHAIN_ID ? 'Wallet connected to GIWA Testnet.' : 'Wallet connected, but transactions are disabled until you switch to GIWA Testnet.');
+    } catch { setNotice('Wallet connection was cancelled or failed.'); }
+    finally { setConnecting(false); }
+  }
+
+  async function requestTestnetSwitch() {
+    if (!window.ethereum) return;
+    try {
+      await window.ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: GIWA_TESTNET_HEX }] });
+      await refreshWallet();
+    } catch { setNotice('Could not switch automatically. Add GIWA Testnet using its official network details in your wallet, then reconnect.'); }
+  }
+
+  const parsedAmount = Number(fromAmount);
+  const amountValid = Number.isFinite(parsedAmount) && parsedAmount > 0;
+  const canTrade = Boolean(account && isTestnet && amountValid && toToken !== 'Select token');
+  const navItems: { name: Tab; icon: typeof ArrowLeftRight }[] = [
+    { name: 'Swap', icon: ArrowLeftRight }, { name: 'Pools', icon: Droplets }, { name: 'Markets', icon: BarChart3 }, { name: 'Portfolio', icon: LayoutGrid },
+  ];
+  const pageTitle = useMemo(() => ({ Swap: 'Swap tokens', Pools: 'Liquidity pools', Markets: 'Explore markets', Portfolio: 'Your portfolio' })[tab], [tab]);
+
+  return <div className="app-shell">
+    <header className="topbar">
+      <a className="brand" href="#top" aria-label="READY SWAP home"><span className="brand-mark"><ArrowLeftRight size={21}/></span><span>READY<span className="brand-light"> SWAP</span><small>DECENTRALIZED EXCHANGE</small></span></a>
+      <nav className="desktop-nav">{navItems.map(({name, icon: Icon}) => <button key={name} className={`nav-link ${tab === name ? 'active' : ''}`} onClick={() => setTab(name)}><Icon size={16}/>{name}</button>)}</nav>
+      <div className="top-actions"><span className="network-pill"><span className="pulse-dot"/>GIWA TESTNET</span><button className="wallet-button" onClick={account ? () => setNotice(`Connected wallet: ${account}`) : connectWallet} disabled={connecting}><Wallet size={16}/>{connecting ? 'Connecting…' : account ? shortAddress(account) : 'Connect wallet'}</button><button className="icon-button mobile-menu" onClick={() => setMenuOpen(!menuOpen)} aria-label="Toggle menu">{menuOpen ? <X/> : <Menu/>}</button></div>
+    </header>
+    {menuOpen && <div className="mobile-nav">{navItems.map(({name, icon: Icon}) => <button key={name} onClick={() => {setTab(name);setMenuOpen(false)}}><Icon size={17}/>{name}</button>)}</div>}
+
+    <main id="top" className="main-content">
+      <div className="eyebrow"><span className="eyebrow-line"/>THE GIWA ECOSYSTEM</div>
+      <div className="page-heading"><div><h1>{pageTitle}<span className="heading-period">.</span></h1><p>Trade, provide liquidity, and explore tokens on GIWA.</p></div><div className="testnet-chip"><ShieldCheck size={15}/> TESTNET ENVIRONMENT</div></div>
+      {notice && <div className="notice" role="status"><CircleHelp size={16}/><span>{notice}</span><button onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={15}/></button></div>}
+
+      {tab === 'Swap' && <section className="swap-layout">
+        <div className="swap-card">
+          <div className="card-top"><div><h2>Swap</h2><p>Exchange tokens instantly</p></div><button className="icon-button" onClick={() => setSettingsOpen(!settingsOpen)} aria-label="Swap settings"><Settings2 size={19}/></button></div>
+          {settingsOpen && <div className="settings-panel"><label>Slippage tolerance</label><div className="slippage-options">{['0.1','0.5','1.0'].map(v => <button key={v} className={slippage === v ? 'selected' : ''} onClick={() => setSlippage(v)}>{v}%</button>)}</div><p>Quotes and transaction settings will be supplied by the verified Ammora integration.</p></div>}
+          <div className="amount-panel"><div className="amount-label"><span>You pay</span><span>Balance —</span></div><div className="amount-row"><input value={fromAmount} onChange={e => setFromAmount(e.target.value)} placeholder="0.0" inputMode="decimal" aria-label="Amount to swap"/><button className="token-select" onClick={() => setNotice('Token registry is not connected yet. Token selection will use verified GIWA Testnet assets.')}>{fromToken}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Enter an amount</span><span>GIWA Testnet</span></div></div>
+          <div className="switch-wrap"><button className="switch-button" onClick={() => {setFromToken(toToken === 'Select token' ? 'GIWA' : toToken);setToToken(fromToken)}} aria-label="Switch tokens"><ArrowDownUp size={18}/></button></div>
+          <div className="amount-panel"><div className="amount-label"><span>You receive</span><span>Balance —</span></div><div className="amount-row"><input value="" readOnly placeholder="0.0" aria-label="Estimated receive amount"/><button className="token-select muted" onClick={() => setNotice('Token list and verified token addresses will be loaded from the GIWA Testnet registry.')}>{toToken}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Estimated amount</span><span>Quote unavailable</span></div></div>
+          <div className="trade-details"><div><span>Price</span><b>—</b></div><div><span>Slippage tolerance</span><b>{slippage}%</b></div><div><span>Network fee</span><b>—</b></div><div><span>Route</span><b>Awaiting Ammora SDK</b></div></div>
+          <button className="primary-button" disabled={!canTrade} onClick={() => setNotice('Trading is safely disabled until Ammora SDK quote, route, approval and transaction methods are verified and integrated.')}>{!account ? 'Connect wallet' : !isTestnet ? 'Switch to GIWA Testnet' : !amountValid ? 'Enter an amount' : toToken === 'Select token' ? 'Select a token' : 'Swap'}{account && !isTestnet && <ExternalLink size={16}/>}</button>
+          {account && !isTestnet && <button className="secondary-button" onClick={requestTestnetSwitch}>Switch wallet to GIWA Testnet</button>}
+          <div className="safety-note"><LockKeyhole size={13}/> Transactions remain disabled until the Ammora SDK integration is verified.</div>
+        </div>
+        <aside className="side-column"><div className="info-card"><div className="info-icon"><Globe2 size={19}/></div><h3>Built for GIWA</h3><p>A focused trading experience for the GIWA ecosystem, starting on testnet.</p><div className="info-divider"/><div className="info-row"><span>Network</span><b>GIWA Testnet</b></div><div className="info-row"><span>Chain ID</span><b>{GIWA_TESTNET_CHAIN_ID}</b></div><div className="info-row"><span>Wallet status</span><b className={account ? 'good' : ''}>{account ? 'Connected' : 'Not connected'}</b></div><div className="info-row"><span>Network status</span><b className={isTestnet ? 'good' : ''}>{chainLabel}</b></div></div><div className="info-card feature-card"><div className="feature-heading"><Droplets size={18}/><span>Liquidity is coming</span></div><p>Discover pools and manage liquidity positions after the Ammora pool adapters are verified.</p><button className="text-button" onClick={() => setTab('Pools')}>Explore pools <ExternalLink size={14}/></button></div></aside>
+      </section>}
+
+      {tab === 'Pools' && <section className="empty-state"><div className="empty-icon"><Droplets size={26}/></div><h2>Liquidity, made accessible.</h2><p>Pool discovery and add/remove liquidity will appear here after Ammora pool types, deployed contracts, and SDK methods are verified for GIWA Testnet.</p><button className="secondary-button" onClick={() => setNotice('Liquidity actions are not enabled yet. No approvals or transactions can be submitted.')}>Why is this unavailable?</button></section>}
+      {tab === 'Markets' && <section className="empty-state"><div className="empty-icon"><BarChart3 size={26}/></div><h2>Find your next market.</h2><p>Token pairs, prices, volume, and charts will be shown when a reliable GIWA Testnet market data source is connected.</p></section>}
+      {tab === 'Portfolio' && <section className="empty-state"><div className="empty-icon"><LayoutGrid size={26}/></div><h2>Your assets, in one place.</h2><p>Connect a wallet to prepare your portfolio view. Token balances and LP positions will populate after their on-chain data sources are integrated.</p>{!account && <button className="primary-button compact" onClick={connectWallet}>Connect wallet</button>}</section>}
+
+      <section className="bottom-banner"><div className="banner-icon"><ShieldCheck size={20}/></div><div><b>Testnet first. Safety always.</b><p>READY SWAP is currently configured for GIWA Testnet only. Never enter your seed phrase or private key.</p></div><span className="banner-status"><span className="pulse-dot"/>TESTNET ONLY</span></section>
+    </main>
+    <footer><a className="footer-brand" href="#top">READY SWAP</a><span>Independent DEX interface · GIWA Testnet</span><span className="footer-right"><Clock3 size={13}/> Early development</span></footer>
+  </div>;
+}
