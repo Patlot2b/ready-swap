@@ -12,6 +12,7 @@ A standalone decentralized exchange interface for **GIWA Sepolia Testnet**, usin
 - ALMM pool inspector: verifies factory membership and reads the pair, bin step, active bin, current fee and status.
 - ALMM pool creation from the Pools page using `ALMMFactoryClient.planCreatePool`, with ERC-20 bytecode checks, canonical token ordering, fresh preflight, wallet-side simulation, explicit wallet confirmation, receipt verification and factory-membership confirmation.
 - Initial balanced ALMM liquidity position creation using `ALMMClient.planCreateStrategyPosition`, exact SDK approval requirements, active-bin range selection, wallet simulation/signing and position-manager NFT mint reconciliation.
+- Add liquidity to an existing ALMM position NFT using `ALMMClient.getPositionContext` and `planAddLiquidityByWeight`, with on-chain NFT ownership verification, existing-bin-range weights (maximum 64 bins), exact approvals, simulation and receipt confirmation.
 - ALMM factory market discovery by canonical token pair and bin step; verifies ERC-20 bytecode, symbol and decimals before factory preflight.
 - Exact-input swap planning for a verified ALMM pool, exact approval requirements, slippage floor, wallet-side simulation, wallet signing and receipt status reconciliation.
 - Documented Ammora model boundaries: ALMM bin pools, ARL range liquidity, and separate read-only routing checks.
@@ -22,7 +23,7 @@ A standalone decentralized exchange interface for **GIWA Sepolia Testnet**, usin
 
 ## Important integration boundary
 
-Market discovery checks a supplied pair and bin step; it is not a global market index. Swap planning is limited to a factory-verified ALMM pool, requires a full fill, and rechecks the quote and approval targets before the wallet signing step. The app never stores a private key. The user must review and confirm each approval and swap in their wallet. ALMM pool creation is enabled after a clean factory preflight and explicit wallet confirmation; adding to existing positions, removing liquidity and full LP-position management remain outside the current frontend. A successful build does not prove a live READY/WETH pool exists or that READY passes Ammora policy. See [Ammora integration notes](docs/ammora-integration.md).
+Market discovery checks a supplied pair and bin step; it is not a global market index. Swap planning is limited to a factory-verified ALMM pool, requires a full fill, and rechecks the quote and approval targets before the wallet signing step. The app never stores a private key. The user must review and confirm each approval and swap in their wallet. ALMM pool creation is enabled after a clean factory preflight and explicit wallet confirmation; adding to existing positions is supported for NFTs owned by the connected wallet; removing liquidity and full LP-position enumeration remain outside the current frontend. A successful build does not prove a live READY/WETH pool exists or that READY passes Ammora policy. See [Ammora integration notes](docs/ammora-integration.md).
 
 ## GIWA Testnet
 
