@@ -1,25 +1,58 @@
 # READY SWAP
 
-A GIWA Testnet decentralized exchange interface powered by Ammora SDK.
+A standalone decentralized exchange interface for **GIWA Sepolia Testnet**, using the pinned **Ammora SDK 0.3.9**.
 
-> Testnet only. This project is experimental and must not be used with mainnet funds.
+> **Testnet only.** This is an early development scaffold. Swap and liquidity transactions are intentionally disabled until the exact Ammora deployment profile, pool model, SDK calls, approvals and on-chain verification have been qualified.
 
-## Product scope
+## Current implementation
 
-- Token swap with wallet-confirmed transactions
-- Liquidity pools and add/remove liquidity
-- Market and pool discovery
-- Portfolio and transaction history
-- GIWA Testnet network guard
+- Dark, responsive DEX interface with Swap, Pools, Markets and Portfolio sections.
+- EIP-1193 wallet connection (injected EVM wallets).
+- GIWA Testnet chain guard (chain ID 91342); write actions are blocked on other chains.
+- Slippage setting UI and transaction-safety messaging.
+- Ammora SDK dependency pinned to 0.3.9.
+- GitHub Actions workflow for typecheck and production build.
+
+## Important integration boundary
+
+Installing Ammora SDK does not automatically provide a universal DEX router or enable every route. The official SDK status guide distinguishes SDK exports from live deployment qualification; some ARL/aggregation paths require reviewed profiles and are not enabled by installation alone. See [Ammora integration notes](docs/ammora-integration.md) before implementing writes.
+
+## GIWA Testnet
+
+- Network: GIWA Sepolia
+- Chain ID: `91342`
+- RPC: `https://sepolia-rpc.giwa.io` (public, rate-limited; development only)
+- Explorer: `https://sepolia-explorer.giwa.io`
+- Native currency: ETH
+
+Use official network details from [GIWA documentation](https://docs.giwa.io/giwa-chain/en/get-started/connect-to-giwa).
+
+## Development
+
+Requires Node.js 24.
+
+```bash
+npm install
+npm run dev
+npm run typecheck
+npm run build
+```
 
 ## Safety principles
 
 - Never silently switch networks.
 - Never request or store seed phrases or private keys.
-- Never submit a transaction without an explicit wallet confirmation.
-- Display quotes, fees, slippage, route, and transaction status before/after signing.
-- Disable transaction actions when chain ID is not the configured GIWA Testnet chain.
+- Never submit a transaction without explicit wallet confirmation.
+- Display quote, route, spender, approval, slippage, minimum output, deadline and fees before signing.
+- Use raw integer amounts (`bigint`) for on-chain calculations.
+- Verify deployment generation, contract runtime, token addresses and decimals before enabling actions.
+- Reconcile transaction hash, receipt, nonce and canonical block before retrying an uncertain transaction.
 
-## Development status
+## Project structure
 
-Initial repository setup. Ammora SDK package names, exported APIs, contract addresses, and deployment compatibility must be verified against the official documentation before enabling on-chain actions.
+- `src/App.tsx` — application shell and wallet/network guard
+- `src/styles.css` — responsive UI
+- `docs/architecture.md` — application architecture and release gates
+- `docs/ammora-integration.md` — verified SDK scope and integration sequence
+
+No mainnet configuration or mainnet transaction support is in scope.
