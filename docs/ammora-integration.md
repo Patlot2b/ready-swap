@@ -15,11 +15,26 @@ Sources:
 - https://docs.ammora.org/guides/sdk-status
 - https://docs.giwa.io/giwa-chain/en/get-started/connect-to-giwa
 
-## Important product boundary
+## Ammora product models and DEX fit
 
-Ammora SDK is not a universal permissionless DEX router simply because it is installed. The SDK exposes product-specific liquidity and transaction workflows. Its live deployment/status guide says ARL V5 current acceptance is read-only with no default route activation, and scoped aggregation requires a reviewed router/registry/factory/adapter profile and enabled action. Therefore READY SWAP must not label arbitrary token pairs as tradable or submit swaps until the exact SDK client, pool generation, deployment profile, permissions and transaction path have been qualified.
+The official SDK describes several distinct products; they are not interchangeable:
 
-ALMM unified workflows are documented for specific pool/config models. Confirm the pool model and token policy before showing an enabled action. Never mix deployment generations or addresses.
+| Ammora surface | Model | READY SWAP relevance |
+| --- | --- | --- |
+| ALC | Launch curve / token issuance and graduation | Not the general-purpose pool model for this DEX |
+| ALMM | Bin-based liquidity pools | Supports pool creation, positions, swaps, add/remove liquidity and fee claims for qualified ALMM pools |
+| ARL | Concentrated range or compounding liquidity | Closest fit to a Uniswap-style concentrated-liquidity experience, when the selected deployment and pool are qualified |
+| Routing | Read-only candidate-pool quote and route checks | Separate quote/routing surface; it does not itself create pools or enable arbitrary pairs |
+
+The SDK includes connected clients for ALC, ALMM, ARL and AFS. It plans transactions and returns reviewable calldata/approval requirements; the connected wallet remains responsible for signing and submitting. Pool model, deployment generation, token policy and roles still determine what is actually available.
+
+For READY SWAP, the intended product is a multi-token DEX interface. We should qualify one supported pool model and a real test pool first, then build discovery, quote, and LP position UX around that model. Do not combine ALMM bin positions with ARL range positions or assume every ERC-20 is admitted.
+
+Official references:
+- https://docs.ammora.org/ (SDK models and lifecycle)
+- https://docs.ammora.org/guides/src-almm-readme (ALMM operations)
+- https://docs.ammora.org/guides/src-routing-readme (read-only route checks)
+- https://docs.ammora.org/guides/sdk-quickstart (SDK integration boundary)
 
 ## Official read-only routing workflow
 
@@ -53,4 +68,4 @@ Official reference: https://docs.ammora.org/guides/src-routing-readme
 
 ## Current app status
 
-The first UI scaffold and wallet/network guard are in place. Swap and liquidity writes are deliberately disabled. No contract addresses, token addresses, pool IDs or ABI signatures are hardcoded. No private key or seed phrase is requested or stored.
+The first UI scaffold and wallet/network guard are in place. The connected wallet's GIWA Testnet native ETH balance is displayed read-only. Swap and liquidity writes are deliberately disabled. No contract addresses, token addresses, pool IDs or ABI signatures are hardcoded. No private key or seed phrase is requested or stored.
