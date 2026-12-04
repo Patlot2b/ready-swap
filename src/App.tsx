@@ -62,6 +62,8 @@ export default function App() {
   const [marketLoading, setMarketLoading] = useState(false);
   const [marketError, setMarketError] = useState('');
   const [marketResult, setMarketResult] = useState<{ route: string; existingPool: string; predictedPool: string; issues: string[]; baseSymbol: string; quoteSymbol: string; baseDecimals: number; quoteDecimals: number } | null>(null);
+  const [createPoolLoading, setCreatePoolLoading] = useState(false);
+  const [createdPoolTx, setCreatedPoolTx] = useState('');
   const [quoteAmount, setQuoteAmount] = useState('');
   const [quoteDirection, setQuoteDirection] = useState<'quote-to-base' | 'base-to-quote'>('base-to-quote');
   const [quoteLoading, setQuoteLoading] = useState(false);
