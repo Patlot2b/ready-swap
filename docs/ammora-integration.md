@@ -61,11 +61,11 @@ Official reference: https://docs.ammora.org/guides/src-routing-readme
 1. Import the pinned SDK only in a dedicated adapter module; keep CLI/private-key helpers out of the browser bundle.
 2. Build a deployment attestation/read-only verification step for chain, contract runtime, registry/profile and current pool state.
 3. Implement token/pool reads and unsigned quote/plan generation with bigint raw amounts.
-4. Connect the user's wallet and pass its WalletClient to supported SDK operations.
-5. Present approvals, spender/targets, recipient, minimum output, slippage and deadline before wallet confirmation.
-6. Submit only documented send-capable operations; reconcile transaction hash, receipt, nonce and canonical block before any retry.
-7. Keep actions disabled if a required deployment or permission gate is not satisfied.
+4. For ALMM, use the documented `ALMMClient.planSwapExactInput` with `allowPartialFill: false`, the connected account as recipient, and a bounded deadline.
+5. Show exact approval token, spender and amount, plus quote, minimum output and recipient before signing.
+6. Re-read the pool and rebuild the plan immediately before sending; reject if output or approval requirements changed. Simulate the prepared calldata after approvals, then ask the injected wallet to sign and send.
+7. Wait for the receipt and verify its status; never auto-resend an uncertain transaction. Keep actions disabled when pool, deployment, wallet or token-policy checks fail.
 
 ## Current app status
 
-The first UI scaffold and wallet/network guard are in place. The connected wallet's GIWA Testnet native ETH balance is displayed read-only. Swap and liquidity writes are deliberately disabled. No contract addresses, token addresses, pool IDs or ABI signatures are hardcoded. No private key or seed phrase is requested or stored.
+The frontend now includes: (a) ERC-20 bytecode and metadata checks before ALMM factory preflight; (b) factory membership and pool-state inspection; (c) read-only exact-input quotes; and (d) an ALMM exact-input plan/sign path that requires a full fill, displays approval requirements, re-plans immediately before signing, simulates calldata after approvals, and waits for the swap receipt. The configured TAMM and WETH addresses are explicit testnet inputs, not proof of token admission or pool availability. No private key or seed phrase is requested or stored. No liquidity writes are enabled. A small-value testnet swap and live TAMM/WETH pool discovery are still required before declaring the integration operational.
