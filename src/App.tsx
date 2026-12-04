@@ -266,6 +266,40 @@ export default function App() {
     }
   }
 
+  async function createAlmmPool() {
+    setMarketError('');
+    setCreatedPoolTx('');
+    if (!account || !isTestnet || !window.ethereum) { setMarketError('Hubungkan wallet pada GIWA Sepolia sebelum membuat pool.'); return; }
+    if (!marketResult || marketResult.route !== 'no-existing-pool' || marketResult.issues.length > 0) { setMarketError('Jalankan Find market dan pastikan preflight factory tidak melaporkan masalah.'); return; }
+    setCreatePoolLoading(true);
+    try {
+      const [activeChain, activeAccounts] = await Promise.all([window.ethereum.request({ method: 'eth_chainId' }) as Promise<string>, window.ethereum.request({ method: 'eth_accounts' }) as Promise<string[]>]);
+      if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID || activeAccounts[0]?.toLowerCase() !== account.toLowerCase()) throw new Error('Wallet account atau network berubah. Sambungkan kembali ke GIWA Sepolia.');
+      const baseToken = getAddress(marketBase);
+      const quoteToken = getAddress(marketQuote);
+      if (BigInt(baseToken) >= BigInt(quoteToken)) throw new Error('Urutan token ALMM tidak kanonis. Base harus memiliki alamat lebih kecil daripada Quote.');
+      const [baseCode, quoteCode] = await Promise.all([giwaPublicClient.getBytecode({ address: baseToken }), giwaPublicClient.getBytecode({ address: quoteToken })]);
+      if (!baseCode || baseCode === '0x' || !quoteCode || quoteCode === '0x') throw new Error('Bytecode token tidak ditemukan. Pembuatan pool dibatalkan.');
+      const factoryAddress = ammoraDeployment.contracts.liquidityMarketMaker.factory;
+      const factory = new ALMMFactoryClient(giwaPublicClient, factoryAddress, ammoraClientOptions);
+      const creation = await factory.planCreatePool({ baseToken, quoteToken, binStepBps: Number(marketBinStep), activeId: 0 });
+      if (creation.predictedPool.toLowerCase() !== marketResult.predictedPool.toLowerCase()) throw new Error('Alamat prediksi pool berubah sejak preflight. Jalankan Find market lagi.');
+      const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(window.ethereum as never) });
+      const walletAccount = getAddress(account);
+      await giwaPublicClient.call({ account: walletAccount, to: creation.transaction.to, data: creation.transaction.data });
+      const hash = await wallet.sendTransaction({ account: walletAccount, chain: giwaPublicClient.chain, to: creation.transaction.to, data: creation.transaction.data });
+      setCreatedPoolTx(hash);
+      const receipt = await giwaPublicClient.waitForTransactionReceipt({ hash });
+      if (receipt.status !== 'success') throw new Error('Pembuatan pool gagal. Periksa transaksi: ' + hash);
+      const isPool = await giwaPublicClient.readContract({ address: factoryAddress, abi: almmFactoryAbi, functionName: 'isPool', args: [getAddress(creation.predictedPool)] });
+      if (!isPool) throw new Error('Receipt berhasil tetapi factory belum mengonfirmasi pool. Jangan kirim ulang. Tx: ' + hash);
+      setPoolAddress(creation.predictedPool);
+      setMarketResult({ ...marketResult, route: 'existing-pool', existingPool: creation.predictedPool });
+      setNotice('Pool ALMM berhasil dibuat dan diverifikasi oleh factory. Tx: ' + hash);
+    } catch (error) { setMarketError(error instanceof Error ? error.message : 'Pembuatan pool dibatalkan atau gagal.'); }
+    finally { setCreatePoolLoading(false); }
+  }
+
   async function wrapEthForSwap() {
     setQuoteError('');
     if (!account || !isTestnet || !window.ethereum || !poolResult
