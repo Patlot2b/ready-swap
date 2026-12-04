@@ -10,7 +10,7 @@ A standalone decentralized exchange interface for **GIWA Sepolia Testnet**, usin
 - EIP-1193 wallet connection (injected EVM wallets).
 - Read-only native ETH balance display on GIWA Testnet.
 - Read-only ALMM pool inspector: verifies the pool against the selected GIWA factory and reads the pair, bin step, active bin, current fee and status.
-- Read-only exact-input ALMM swap quotes in both directions, including estimated output, slippage minimum and any unfilled input.
+- Read-only ALMM factory market discovery by canonical token pair and bin step, plus exact-input quotes in both directions with estimated output, slippage minimum and any unfilled input.
 - Documented Ammora model boundaries: ALMM bin pools, ARL range liquidity, and separate read-only routing checks.
 - GIWA Testnet chain guard (chain ID 91342); write actions are blocked on other chains.
 - Slippage setting UI and transaction-safety messaging.
@@ -19,7 +19,7 @@ A standalone decentralized exchange interface for **GIWA Sepolia Testnet**, usin
 
 ## Important integration boundary
 
-The connected wallet balance and ALMM pool inspector are read-only; no transaction is sent by these features. Pool inspection and quotes require a supplied ALMM pool address; they do not discover every pool or prove that a trade can be fully filled. Partial-fill quotes are explicitly flagged and are not executable. Installing Ammora SDK does not automatically provide a universal DEX router or enable every route. The official SDK status guide distinguishes SDK exports from live deployment qualification; some ARL/aggregation paths require reviewed profiles and are not enabled by installation alone. See [Ammora integration notes](docs/ammora-integration.md) before implementing writes.
+The connected wallet balance and ALMM pool inspector are read-only; no transaction is sent by these features. Market discovery checks a supplied token pair and bin step against the selected factory; it is not a global market index. Quotes require a verified pool and do not prove that a trade can be fully filled. Partial-fill quotes are explicitly flagged and are not executable. Installing Ammora SDK does not automatically provide a universal DEX router or enable every route. The official SDK status guide distinguishes SDK exports from live deployment qualification; some ARL/aggregation paths require reviewed profiles and are not enabled by installation alone. See [Ammora integration notes](docs/ammora-integration.md) before implementing writes.
 
 ## GIWA Testnet
 
