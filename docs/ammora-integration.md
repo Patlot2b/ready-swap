@@ -21,6 +21,26 @@ Ammora SDK is not a universal permissionless DEX router simply because it is ins
 
 ALMM unified workflows are documented for specific pool/config models. Confirm the pool model and token policy before showing an enabled action. Never mix deployment generations or addresses.
 
+## Official read-only routing workflow
+
+The official SDK 0.3.9 examples publish a dedicated read-only route quote command:
+
+```bash
+AMMORA_CHAIN_ID=91342 npm run routing:quote -- concentrated <pool> <tokenIn> <tokenOut> <amountInRaw> <recipient>
+AMMORA_CHAIN_ID=91342 npm run routing:auto-route-status
+```
+
+This quote path requires an explicit candidate pool and the matching GIWA auto-route deployment generation, catalog and factory profile. It returns route provenance, expiry, minimum output, approvals, venue observations and risk policy. It does not create a wallet or authorize a transaction. Legacy pool addresses must not be mixed into the auto-route generation. The auto-route status check verifies a deployment generation; it does not register pools or activate arbitrary routes.
+
+Before wiring this into the browser, READY SWAP must establish:
+- the exact SDK client/API and deployment generation used by the selected pool;
+- the pool's registration and finality status;
+- the token pair, decimals and supported token policy;
+- a fresh quote at a defined block, with expiry and minimum output;
+- the exact approval spender and amount, plus wallet-side simulation.
+
+Official reference: https://docs.ammora.org/guides/src-routing-readme
+
 ## Frontend implementation sequence
 
 1. Import the pinned SDK only in a dedicated adapter module; keep CLI/private-key helpers out of the browser bundle.
