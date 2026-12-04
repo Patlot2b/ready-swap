@@ -9,6 +9,7 @@ A standalone decentralized exchange interface for **GIWA Sepolia Testnet**, usin
 - Dark, responsive DEX interface with Swap, Pools, Markets and Portfolio sections.
 - EIP-1193 wallet connection (injected EVM wallets).
 - Read-only native ETH balance display on GIWA Testnet.
+- Documented Ammora model boundaries: ALMM bin pools, ARL range liquidity, and separate read-only routing checks.
 - GIWA Testnet chain guard (chain ID 91342); write actions are blocked on other chains.
 - Slippage setting UI and transaction-safety messaging.
 - Ammora SDK dependency pinned to 0.3.9.
