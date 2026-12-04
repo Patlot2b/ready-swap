@@ -65,6 +65,7 @@ export default function App() {
       const chain = await window.ethereum.request({ method: 'eth_chainId' }) as string;
       setAccount(accounts[0] ?? '');
       setChainId(Number.parseInt(chain, 16));
+      await refreshWallet();
       setNotice(Number.parseInt(chain, 16) === GIWA_TESTNET_CHAIN_ID ? 'Wallet connected to GIWA Testnet.' : 'Wallet connected, but transactions are disabled until you switch to GIWA Testnet.');
     } catch { setNotice('Wallet connection was cancelled or failed.'); }
     finally { setConnecting(false); }
