@@ -31,7 +31,7 @@ Before enabling an Ammora operation, verify the official SDK package name, suppo
 - ARL is range/concentrated or compounding liquidity and is the closest model to a Uniswap-style LP experience.
 - Ammora route quotes are a separate read-only path; a quote or catalog export is not proof that a pool is registered, active, or executable.
 
-READY SWAP will not mix ALMM and ARL pool IDs, positions, or deployment generations. The first live integration must be based on one explicitly verified GIWA test pool and its exact SDK client.
+READY SWAP's first integration candidate is ALMM because the public SDK documents quote/swap and add/remove-liquidity flows for ALMM pools. This is a bin-based AMM model, not a claim that it is mathematically identical to Uniswap v3. ARL concentrated liquidity remains a later option only after its exact live pool/deployment and execution profile are verified; the current SDK status notes no default ARL V5 route activation. READY SWAP will not mix ALMM and ARL pool IDs, positions, or deployment generations. The first live integration must be based on one explicitly verified GIWA test pool and its exact SDK client.
 
 ## DEX features
 
