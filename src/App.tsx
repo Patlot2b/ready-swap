@@ -46,7 +46,7 @@ export default function App() {
   const [quoteDirection, setQuoteDirection] = useState<'quote-to-base' | 'base-to-quote'>('quote-to-base');
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [quoteError, setQuoteError] = useState('');
-  const [quoteResult, setQuoteResult] = useState<{ input: string; output: string; minimum: string; unfilled: string; fee: string } | null>(null);
+  const [quoteResult, setQuoteResult] = useState<{ input: string; output: string; minimum: string; unfilled: string; fee: string; partial: boolean } | null>(null);
 
   const isTestnet = chainId === GIWA_TESTNET_CHAIN_ID;
   const chainLabel = chainId === null ? 'Network not connected' : isTestnet ? 'GIWA Testnet' : `Unsupported network (${chainId})`;
