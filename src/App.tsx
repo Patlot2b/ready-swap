@@ -79,8 +79,6 @@ export default function App() {
     } catch { setNotice('Could not switch automatically. Add GIWA Testnet using its official network details in your wallet, then reconnect.'); }
   }
 
-  const parsedAmount = Number(fromAmount);
-  const amountValid = Number.isFinite(parsedAmount) && parsedAmount > 0;
   const navItems: { name: Tab; icon: typeof ArrowLeftRight }[] = [
     { name: 'Swap', icon: ArrowLeftRight }, { name: 'Pools', icon: Droplets }, { name: 'Markets', icon: BarChart3 }, { name: 'Portfolio', icon: LayoutGrid },
   ];
