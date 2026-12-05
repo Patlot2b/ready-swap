@@ -25,6 +25,7 @@ const ammoraClientOptions = {
 type Tab = 'Swap' | 'Pools' | 'Markets' | 'Portfolio';
 type SwapReview = {
   pool: string;
+  inputToken: string;
   outputToken: string;
   input: string;
   output: string;
@@ -665,6 +666,7 @@ export default function App() {
       const minimumOut = minOutFromSlippage(plan.quote.amountOut, BigInt(slippageBps));
       setSwapReview({
         pool,
+        inputToken: inputTokenAddress,
         outputToken: outputTokenAddress,
         input: `${formatUnits(includedAmountIn, inputDecimals)} ${inputSymbol}`,
         output: `${formatUnits(plan.quote.amountOut, outputDecimals)} ${outputSymbol}`,
@@ -707,10 +709,12 @@ export default function App() {
       if (!canonical) throw new Error('Pool tidak lagi terdaftar pada factory.');
       const sdk = new ALMMClient(giwaPublicClient, pool, contracts.positionManager, contracts.binLens, ammoraClientOptions);
       const livePoolState = await sdk.getPoolState();
+      const expectedInputToken = quoteDirection === 'base-to-quote' ? livePoolState.baseToken : livePoolState.quoteToken;
       const expectedOutputToken = quoteDirection === 'base-to-quote' ? livePoolState.quoteToken : livePoolState.baseToken;
-      if (expectedOutputToken.toLowerCase() !== swapReview.outputToken.toLowerCase()) {
+      if (expectedInputToken.toLowerCase() !== swapReview.inputToken.toLowerCase()
+        || expectedOutputToken.toLowerCase() !== swapReview.outputToken.toLowerCase()) {
         setSwapReview(null);
-        throw new Error('Token output pool tidak cocok dengan review. Periksa ulang pool dan siapkan swap baru.');
+        throw new Error('Pasangan token pool tidak cocok dengan review. Swap dibatalkan; periksa ulang pool dan siapkan quote baru.');
       }
       const baseForQuote = quoteDirection === 'base-to-quote';
       const slippageBps = Math.round(Number(slippage) * 100);
