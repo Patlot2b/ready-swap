@@ -96,6 +96,8 @@ export default function App() {
   const [nativeBalance, setNativeBalance] = useState('—');
   const [inputTokenBalance, setInputTokenBalance] = useState('—');
   const [outputTokenBalance, setOutputTokenBalance] = useState('—');
+  const [swapQuotePreview, setSwapQuotePreview] = useState('');
+  const [swapQuotePreviewStatus, setSwapQuotePreviewStatus] = useState('');
   const [connecting, setConnecting] = useState(false);
   const [fromAmount, setFromAmount] = useState('');
   const [slippage, setSlippage] = useState('0.5');
@@ -234,6 +236,55 @@ export default function App() {
     void refreshOutputTokenBalance();
     return () => { cancelled = true; };
   }, [account, isTestnet, poolResult, quoteDirection]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const amountText = fromAmount.trim();
+    if (!account || !isTestnet || !poolResult || !isAddress(poolAddress)
+      || !/^\\d+(\\.\\d+)?$/.test(amountText) || Number(amountText) <= 0) {
+      setSwapQuotePreview('');
+      setSwapQuotePreviewStatus('');
+      return;
+    }
+    setSwapQuotePreview('');
+    setSwapQuotePreviewStatus('Calculating estimate…');
+    const timer = setTimeout(async () => {
+      try {
+        const pool = getAddress(poolAddress);
+        const contracts = ammoraDeployment.contracts.liquidityMarketMaker;
+        const canonical = await giwaPublicClient.readContract({ address: contracts.factory, abi: almmFactoryAbi, functionName: 'isPool', args: [pool] });
+        if (!canonical) throw new Error('Pool is not verified by the ALMM Factory.');
+        const sdk = new ALMMClient(giwaPublicClient, pool, contracts.positionManager, contracts.binLens, ammoraClientOptions);
+        const baseForQuote = quoteDirection === 'base-to-quote';
+        const inputDecimals = baseForQuote ? poolResult.baseDecimals : poolResult.quoteDecimals;
+        const outputDecimals = baseForQuote ? poolResult.quoteDecimals : poolResult.baseDecimals;
+        const outputSymbol = baseForQuote ? poolResult.quoteSymbol : poolResult.baseSymbol;
+        const amountIn = parseUnits(amountText, inputDecimals);
+        const plan = await sdk.planSwapExactInput({
+          includedAmountIn: amountIn,
+          baseForQuote,
+          allowPartialFill: false,
+          slippageBps: Math.round(Number(slippage) * 100),
+          recipient: getAddress(account),
+          deadline: BigInt(Math.floor(Date.now() / 1000) + 600),
+        });
+        if (cancelled) return;
+        if (plan.quote.amountInLeft > 0n) {
+          setSwapQuotePreview('');
+          setSwapQuotePreviewStatus('Insufficient pool liquidity for the full amount.');
+        } else {
+          setSwapQuotePreview(formatUnits(plan.quote.amountOut, outputDecimals));
+          setSwapQuotePreviewStatus(`Estimated receive: ${outputSymbol}`);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setSwapQuotePreview('');
+          setSwapQuotePreviewStatus(error instanceof Error ? error.message : 'Quote unavailable.');
+        }
+      }
+    }, 450);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [account, isTestnet, poolResult, poolAddress, quoteDirection, fromAmount, slippage]);
 
   async function connectWallet() {
     const provider = getWalletProvider();
@@ -1159,7 +1210,7 @@ export default function App() {
           {settingsOpen && <div className="settings-panel"><label>Slippage tolerance</label><div className="slippage-options">{['0.1','0.5','1.0'].map(v => <button key={v} className={slippage === v ? 'selected' : ''} onClick={() => setSlippage(v)}>{v}%</button>)}</div><p>Quotes and transaction settings will be supplied by the verified Ammora integration.</p></div>}
           <div className="amount-panel"><div className="amount-label"><span>You pay</span><span>Balance {inputTokenBalance}</span></div><div className="amount-row"><input value={fromAmount} onChange={e => {setFromAmount(e.target.value);setSwapReview(null);}} placeholder="0.0" inputMode="decimal" aria-label="Amount to swap"/><button className="token-select" onClick={() => setNotice('The token pair is determined by the ALMM pool inspected in the Pools tab.')}>{poolResult ? (quoteDirection === 'base-to-quote' ? poolResult.baseSymbol : poolResult.quoteSymbol) : (quoteDirection === 'base-to-quote' ? 'WETH' : 'READY')}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Amount in</span><span>{poolResult ? 'Verified pool' : 'No pool selected'}</span></div></div>
           <div className="switch-wrap"><button type="button" className="switch-button" onClick={switchSwapDirection} aria-label="Switch tokens" title="Switch WETH and READY" aria-pressed={quoteDirection === 'quote-to-base'}><ArrowDownUp size={18}/></button></div>
-          <div className="amount-panel"><div className="amount-label"><span>You receive</span><span>Balance {outputTokenBalance}</span></div><div className="amount-row"><input value={swapReview?.output ?? quoteResult?.output ?? ''} readOnly placeholder="0.0" aria-label="Estimated receive amount"/><button className="token-select muted" onClick={() => setNotice('The token pair is determined by the ALMM pool inspected in the Pools tab.')}>{poolResult ? (quoteDirection === 'base-to-quote' ? poolResult.quoteSymbol : poolResult.baseSymbol) : (quoteDirection === 'base-to-quote' ? 'READY' : 'WETH')}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Estimated amount</span><span>{swapReview ? 'Review prepared' : quoteResult ? 'Read-only quote' : 'Quote unavailable'}</span></div></div>
+          <div className="amount-panel"><div className="amount-label"><span>You receive</span><span>Balance {outputTokenBalance}</span></div><div className="amount-row"><input value={swapReview?.output ?? (swapQuotePreview ? swapQuotePreview : '')} readOnly placeholder="0.0" aria-label="Estimated receive amount"/><button className="token-select muted" onClick={() => setNotice('The token pair is determined by the ALMM pool inspected in the Pools tab.')}>{poolResult ? (quoteDirection === 'base-to-quote' ? poolResult.quoteSymbol : poolResult.baseSymbol) : (quoteDirection === 'base-to-quote' ? 'READY' : 'WETH')}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Estimated amount</span><span>{swapReview ? 'Review prepared' : swapQuotePreviewStatus || 'Enter amount for estimate'}</span></div></div>
           {poolResult && poolResult.baseToken.toLowerCase() === GIWA_WETH_ADDRESS.toLowerCase() && quoteDirection === 'base-to-quote' && <button className="secondary-button" onClick={wrapEthForSwap} disabled={swapActionLoading || !account || !isTestnet}>{swapActionLoading ? 'Wrapping…' : 'Wrap ETH → WETH'}</button>}
           <div className="trade-details"><div><span>Price</span><b>—</b></div><div><span>Slippage tolerance</span><b>{slippage}%</b></div><div><span>Network fee</span><b>—</b></div><div><span>Route</span><b>Awaiting Ammora SDK</b></div></div>
           <button className="primary-button" onClick={prepareSwap} disabled={swapActionLoading || !account || !isTestnet || !poolResult}>{swapActionLoading ? 'Preparing…' : 'Prepare swap'}</button>
