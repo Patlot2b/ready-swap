@@ -189,7 +189,7 @@ export default function App() {
   }, [account]);
   
   const isTestnet = chainId === GIWA_TESTNET_CHAIN_ID;
-  const readyProbeAmountValue = /^[1-9]\\d*$/.test(readyProbeAmountRaw.trim()) ? BigInt(readyProbeAmountRaw.trim()) : 0n;
+  const readyProbeAmountValue = /^[1-9]\d*$/.test(readyProbeAmountRaw.trim()) ? BigInt(readyProbeAmountRaw.trim()) : 0n;
   const chainLabel = chainId === null ? 'Network not connected' : isTestnet ? 'GIWA Testnet' : `Unsupported network (${chainId})`;
 
   async function refreshWallet() {
