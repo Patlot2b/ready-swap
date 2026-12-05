@@ -96,6 +96,7 @@ export default function App() {
   const [account, setAccount] = useState('');
   const [chainId, setChainId] = useState<number | null>(null);
   const [nativeBalance, setNativeBalance] = useState('—');
+  const [exploreBalances, setExploreBalances] = useState<Record<string, string>>({});
   const [inputTokenBalance, setInputTokenBalance] = useState('—');
   const [outputTokenBalance, setOutputTokenBalance] = useState('—');
   const [swapQuotePreview, setSwapQuotePreview] = useState('');
@@ -239,6 +240,35 @@ export default function App() {
       provider?.removeListener?.('chainChanged', onChain);
     };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function refreshExploreBalances() {
+      if (!account || chainId !== GIWA_TESTNET_CHAIN_ID) {
+        setExploreBalances({});
+        return;
+      }
+      const entries = await Promise.all(TOKEN_REGISTRY.filter(token => token.address && token.decimals !== null).map(async token => {
+        try {
+          const balance = await giwaPublicClient.readContract({
+            address: getAddress(token.address!),
+            abi: erc20Abi,
+            functionName: 'balanceOf',
+            args: [getAddress(account)],
+          });
+          const formatted = Number(formatUnits(balance, token.decimals!)).toLocaleString(undefined, {
+            maximumFractionDigits: 6,
+          });
+          return [token.symbol, formatted] as const;
+        } catch {
+          return [token.symbol, '—'] as const;
+        }
+      }));
+      if (!cancelled) setExploreBalances(Object.fromEntries(entries));
+    }
+    void refreshExploreBalances();
+    return () => { cancelled = true; };
+  }, [account, chainId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1261,7 +1291,7 @@ export default function App() {
       <div className="page-heading"><div><h1>{pageTitle}<span className="heading-period">.</span></h1><p>Trade, provide liquidity, and explore tokens on GIWA.</p></div><div className="testnet-chip"><ShieldCheck size={15}/> TESTNET ENVIRONMENT</div></div>
       {notice && tab !== 'Swap' && <div className="notice" role="status"><CircleHelp size={16}/><span>{notice}</span><button onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={15}/></button></div>}
 
-      {tab === 'Explore' && <section className="explore-page"><div className="explore-toolbar"><div className="explore-network"><Globe2 size={16}/> GIWA Sepolia</div><label className="explore-search"><Search size={18}/><input value={exploreSearch} onChange={e => setExploreSearch(e.target.value)} placeholder="Search tokens" aria-label="Search tokens"/>{exploreSearch && <button type="button" className="search-clear" onClick={() => setExploreSearch('')} aria-label="Clear token search"><X size={15}/></button>}</label></div><div className="explore-summary"><span>{filteredExploreTokens.length} of {TOKEN_REGISTRY.length} tokens</span><span>Registry data only · no estimated prices</span></div>{filteredExploreTokens.length ? <div className="token-list">{filteredExploreTokens.map(token => <article className="token-row" key={token.symbol}><img className="token-avatar" src={token.symbol === 'USDCR' ? '/logos/usdcr-v2.svg' : `/logos/${token.symbol.toLowerCase()}.svg`} alt={`${token.symbol} logo`} loading="lazy"/><div className="token-meta"><b>{token.name}</b><span>{token.symbol}</span><small>{token.address ? shortAddress(token.address) : 'Address not configured'}</small></div><div className="token-state"><b className={token.enabled ? 'good' : ''}>{token.enabled ? 'Enabled in app' : 'Planned'}</b><span>{token.status === 'active' ? 'Registry entry active' : 'Not enabled for trading'}</span></div></article>)}</div> : <div className="explore-empty"><Search size={22}/><b>No matching tokens</b><span>Try another token name, symbol, or contract address.</span><button className="secondary-button" onClick={() => setExploreSearch('')}>Clear search</button></div>}<div className="explore-note"><ShieldCheck size={16}/><span>Token listing reflects the app registry only. On-chain Ammora policy and factory checks remain mandatory.</span></div><button className="primary-button explore-action" onClick={() => setTab('Pools')}>Explore ALMM pools <ExternalLink size={15}/></button></section>}
+      {tab === 'Explore' && <section className="explore-page"><div className="explore-toolbar"><div className="explore-network"><Globe2 size={16}/> GIWA Sepolia</div><label className="explore-search"><Search size={18}/><input value={exploreSearch} onChange={e => setExploreSearch(e.target.value)} placeholder="Search tokens" aria-label="Search tokens"/>{exploreSearch && <button type="button" className="search-clear" onClick={() => setExploreSearch('')} aria-label="Clear token search"><X size={15}/></button>}</label></div><div className="explore-summary"><span>{filteredExploreTokens.length} of {TOKEN_REGISTRY.length} tokens</span><span>Registry data only · no estimated prices</span></div>{filteredExploreTokens.length ? <div className="token-list">{filteredExploreTokens.map(token => <article className="token-row" key={token.symbol}><img className="token-avatar" src={token.symbol === 'USDCR' ? '/logos/usdcr-v2.svg' : `/logos/${token.symbol.toLowerCase()}.svg`} alt={`${token.symbol} logo`} loading="lazy"/><div className="token-meta"><b>{token.name}</b><span>{token.symbol}</span><small>{token.address ? shortAddress(token.address) : 'Address not configured'}</small></div><div className="token-state"><b className="good">Balance</b><span>{!account ? 'Connect wallet' : chainId !== GIWA_TESTNET_CHAIN_ID ? 'Switch to GIWA Sepolia' : `${exploreBalances[token.symbol] ?? 'Loading…'} ${token.symbol}`}</span></div></article>)}</div> : <div className="explore-empty"><Search size={22}/><b>No matching tokens</b><span>Try another token name, symbol, or contract address.</span><button className="secondary-button" onClick={() => setExploreSearch('')}>Clear search</button></div>}<div className="explore-note"><ShieldCheck size={16}/><span>Token listing reflects the app registry only. On-chain Ammora policy and factory checks remain mandatory.</span></div><button className="primary-button explore-action" onClick={() => setTab('Pools')}>Explore ALMM pools <ExternalLink size={15}/></button></section>}
 
       {tab === 'Swap' && <section className="swap-layout swap-only">
         <div className="swap-card">
