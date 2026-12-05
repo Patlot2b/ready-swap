@@ -69,7 +69,20 @@ const client = createPublicClient({ chain, transport: http(RPC_URL, { retryCount
 async function readCodeAttestation(address, label) {
   const code = await client.getBytecode({ address });
   if (!code || code === '0x') throw new Error(`${label} has no deployed bytecode at ${address}`);
-  return { label, address, runtimeCodeHash: keccak256(code), bytecodeBytes: (code.length - 2) / 2 };
+  const attestation = { label, address, runtimeCodeHash: keccak256(code), bytecodeBytes: (code.length - 2) / 2 };
+  const clone = /^0x363d3d373d3d3d363d73([0-9a-f]{40})5af43d82803e903d91602b57fd5bf3$/i.exec(code);
+  if (clone) {
+    const implementation = getAddress(`0x${clone[1]}`);
+    const implementationCode = await client.getBytecode({ address: implementation });
+    if (!implementationCode || implementationCode === '0x') {
+      throw new Error(`${label} proxy implementation has no deployed bytecode at ${implementation}`);
+    }
+    attestation.proxyType = 'EIP-1167';
+    attestation.implementation = implementation;
+    attestation.implementationRuntimeCodeHash = keccak256(implementationCode);
+    attestation.implementationBytecodeBytes = (implementationCode.length - 2) / 2;
+  }
+  return attestation;
 }
 
 async function main() {
