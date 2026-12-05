@@ -359,10 +359,9 @@ export default function App() {
     }
   }
 
-  // Automatically locate the existing WETH/READY 10 bps pool after the wallet
-  // is confirmed on GIWA Sepolia. This is read-only: no approvals or tx prompts.
+  // Discover and inspect the WETH/READY 10 bps pool on page load.
+  // Public reads do not require a connected wallet; write actions remain chain-guarded.
   useEffect(() => {
-    if (!isTestnet) return;
     let cancelled = false;
     async function autoDiscoverReadyPool() {
       try {
@@ -404,7 +403,7 @@ export default function App() {
     }
     void autoDiscoverReadyPool();
     return () => { cancelled = true; };
-  }, [isTestnet]);
+  }, []);
 
   async function discoverMarket() {
     setMarketError('');
