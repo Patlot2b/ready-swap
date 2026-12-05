@@ -480,7 +480,7 @@ export default function App() {
       await requireAmmoraTokenPolicy(baseToken, quoteToken);
       const [baseCode, quoteCode] = await Promise.all([giwaPublicClient.getBytecode({ address: baseToken }), giwaPublicClient.getBytecode({ address: quoteToken })]);
       if (!baseCode || baseCode === '0x' || !quoteCode || quoteCode === '0x') throw new Error('Bytecode token tidak ditemukan. Pembuatan pool dibatalkan.');
-      if (!/^(0|[1-9]\\d*)(\\.\\d{1,18})?$/.test(marketInitialPrice) || Number(marketInitialPrice) <= 0) throw new Error('Masukkan harga awal yang valid: jumlah token Quote untuk 1 token Base. Gunakan referensi harga independen.');
+      if (!/^(0|[1-9]\d*)(\.\d{1,18})?$/.test(marketInitialPrice) || Number(marketInitialPrice) <= 0) throw new Error('Masukkan harga awal yang valid: jumlah token Quote untuk 1 token Base. Gunakan referensi harga independen.');
       const [baseDecimals, quoteDecimals] = await Promise.all([
         giwaPublicClient.readContract({ address: baseToken, abi: erc20Abi, functionName: 'decimals' }),
         giwaPublicClient.readContract({ address: quoteToken, abi: erc20Abi, functionName: 'decimals' }),
