@@ -51,10 +51,11 @@ async function main() {
   const actualChainId = await client.getChainId();
   if (actualChainId !== chainId) throw new Error(`RPC chain mismatch: expected ${chainId}, got ${actualChainId}`);
 
+  const blockNumber = await client.getBlockNumber();
   const runtimeChecks = [];
   for (const [rawAddress, expectedHash] of Object.entries(profile.runtimeCodeHashes)) {
     const address = getAddress(rawAddress);
-    const code = await client.getBytecode({ address });
+    const code = await client.getBytecode({ address, blockNumber });
     if (!code || code === '0x') throw new Error(`Missing runtime bytecode at ${address}`);
     const actualHash = keccak256(code);
     if (actualHash.toLowerCase() !== expectedHash.toLowerCase()) {
@@ -88,12 +89,13 @@ async function main() {
       continue;
     }
     const [symbol, decimals, policy, ownerPolicyConfigured, poolSupported] = await Promise.all([
-      client.readContract({ address, abi: tokenAbi, functionName: 'symbol' }),
-      client.readContract({ address, abi: tokenAbi, functionName: 'decimals' }),
-      client.readContract({ address: registry, abi: registryAbi, functionName: 'policy', args: [address] }),
-      client.readContract({ address: registry, abi: registryAbi, functionName: 'ownerPolicyConfigured', args: [address] }),
-      client.readContract({ address: registry, abi: registryAbi, functionName: 'isPoolTokenSupported', args: [address] }),
+      client.readContract({ address, abi: tokenAbi, functionName: 'symbol', blockNumber }),
+      client.readContract({ address, abi: tokenAbi, functionName: 'decimals', blockNumber }),
+      client.readContract({ address: registry, abi: registryAbi, functionName: 'policy', args: [address], blockNumber }),
+      client.readContract({ address: registry, abi: registryAbi, functionName: 'ownerPolicyConfigured', args: [address], blockNumber }),
+      client.readContract({ address: registry, abi: registryAbi, functionName: 'isPoolTokenSupported', args: [address], blockNumber }),
     ]);
+    if (symbol.toUpperCase() !== item.symbol) throw new Error(`Token symbol mismatch at ${address}: expected ${item.symbol}, got ${symbol}`);
     tokenResults.push({
       requestedSymbol: item.symbol,
       address,
@@ -102,6 +104,7 @@ async function main() {
       policyTuple: [Number(policy[0]), policy[1], policy[2], policy[3]],
       ownerPolicyConfigured,
       isPoolTokenSupported: poolSupported,
+      poolStatus: poolSupported ? 'SUPPORTED' : 'NOT_SUPPORTED',
       status: 'READ_OK',
     });
   }
@@ -111,6 +114,7 @@ async function main() {
     chainId: actualChainId,
     profile: profile.id,
     deploymentBlock: profile.deploymentBlock,
+    readBlock: blockNumber.toString(),
     contracts: {
       factory,
       registry,
@@ -120,6 +124,7 @@ async function main() {
       binLens: getAddress(profile.lens),
     },
     factoryRegistryBinding: 'MATCH',
+    policyAbiSource: 'Ammora examples/extensions/almm-unified/policy.ts',
     runtimeChecks,
     tokens: tokenResults,
     safety: 'No wallet, signer, approval, registration, pool creation, or transaction was used.',
