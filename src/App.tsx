@@ -373,15 +373,15 @@ export default function App() {
         giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: readyRegistrationAbi, functionName: 'ownerPolicyConfigured', args: [token] }),
         giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: readyRegistrationAbi, functionName: 'policy', args: [token] }),
       ]);
-      if (supported) { setNotice('READY sudah didukung Registry. Approval tambahan tidak diperlukan.'); return; }
-      if (ownerConfigured || Number(currentPolicy[0]) !== 0) throw new Error('READY memiliki policy khusus; approval registrasi standar diblokir.');
+      if (supported) { setNotice('READY is already supported by the Registry. No additional approval is required.'); return; }
+      if (ownerConfigured || Number(currentPolicy[0]) !== 0) throw new Error('READY has a custom policy; standard registration approval is blocked.');
       const balance = await giwaPublicClient.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [caller] });
       if (balance < amount) throw new Error('Insufficient READY balance for the selected probe amount.');
       const allowance = await giwaPublicClient.readContract({ address: token, abi: erc20Abi, functionName: 'allowance', args: [caller, ammoraRegistryAddress] });
-      if (allowance >= amount) { setNotice('Allowance READY ke Ammora Registry sudah mencukupi. Lanjutkan Register READY.'); return; }
+      if (allowance >= amount) { setNotice('The READY allowance for the Ammora Registry is sufficient. Continue with Register READY.'); return; }
       const plans = await planERC20Approvals(giwaPublicClient, caller, [{ token, spender: ammoraRegistryAddress, amount }]);
       const transactions = plans.flatMap(plan => plan.transactions);
-      if (transactions.length === 0) { setNotice('Approval tidak diperlukan; allowance READY sudah mencukupi.'); return; }
+      if (transactions.length === 0) { setNotice('No approval is required; the READY allowance is already sufficient.'); return; }
       if (transactions.length !== 1) throw new Error('The SDK requested more than one approval. Review or reset the allowance separately; no transaction was sent.');
       const tx = transactions[0]!;
       const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(getWalletProvider()! as never) });
@@ -420,8 +420,8 @@ export default function App() {
         giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: readyRegistrationAbi, functionName: 'ownerPolicyConfigured', args: [token] }),
         giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: readyRegistrationAbi, functionName: 'policy', args: [token] }),
       ]);
-      if (supported) { setNotice('READY sudah didukung Registry. Tidak perlu registrasi ulang.'); return; }
-      if (ownerConfigured || Number(currentPolicy[0]) !== 0) throw new Error('READY sudah memiliki klasifikasi/policy khusus. Registrasi standar diblokir agar policy tidak tertimpa.');
+      if (supported) { setNotice('READY is already supported by the Registry. No re-registration is needed.'); return; }
+      if (ownerConfigured || Number(currentPolicy[0]) !== 0) throw new Error('READY already has a custom classification/policy. Standard registration is blocked to avoid overwriting that policy.');
       const balance = await giwaPublicClient.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [caller] });
       if (balance < amount) throw new Error('Insufficient READY balance for the selected probe amount.');
       const allowance = await giwaPublicClient.readContract({ address: token, abi: erc20Abi, functionName: 'allowance', args: [caller, ammoraRegistryAddress] });
@@ -479,10 +479,10 @@ export default function App() {
     const pairTokens = [marketBase.toLowerCase(), marketQuote.toLowerCase()];
     const inactiveTokens = pairTokens.filter(address => !TOKEN_REGISTRY.some(token => token.enabled && token.address?.toLowerCase() === address));
     if (inactiveTokens.length > 0) {
-      setMarketError('Pembuatan pool diblokir: setidaknya satu token masih berstatus planned/disabled di registry READY SWAP. Jalankan Find market untuk diagnosis read-only; aktifkan token hanya setelah policy Ammora diverifikasi.');
+      setMarketError('Pool creation is blocked: at least one token is still marked planned/disabled in the READY SWAP registry. Run Find market for read-only diagnostics; enable a token only after its Ammora policy has been verified.');
       return;
     }
-    if (!marketResult || marketResult.route !== 'no-existing-pool' || marketResult.issues.length > 0) { setMarketError('Jalankan Find market dan pastikan preflight factory tidak melaporkan masalah.'); return; }
+    if (!marketResult || marketResult.route !== 'no-existing-pool' || marketResult.issues.length > 0) { setMarketError('Run Find market and ensure the factory preflight reports no issues.'); return; }
     setCreatePoolLoading(true);
     try {
       const [activeChain, activeAccounts] = await Promise.all([getWalletProvider()!.request({ method: 'eth_chainId' }) as Promise<string>, getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>]);
@@ -535,7 +535,7 @@ export default function App() {
       const pool = getAddress(poolAddress);
       const contracts = ammoraDeployment.contracts.liquidityMarketMaker;
       const canonical = await giwaPublicClient.readContract({ address: contracts.factory, abi: almmFactoryAbi, functionName: 'isPool', args: [pool] });
-      if (!canonical) throw new Error('Pool tidak lagi terdaftar pada factory ALMM.');
+      if (!canonical) throw new Error('The pool is no longer registered with the ALMM factory.');
       const sdk = new ALMMClient(giwaPublicClient, pool, contracts.positionManager, contracts.binLens, ammoraClientOptions);
       const state = await sdk.getPoolState();
       await requireAmmoraTokenPolicy(state.baseToken, state.quoteToken);
@@ -595,7 +595,7 @@ export default function App() {
       const pool = getAddress(poolAddress);
       const contracts = ammoraDeployment.contracts.liquidityMarketMaker;
       const registered = await giwaPublicClient.readContract({ address: contracts.factory, abi: almmFactoryAbi, functionName: 'isPool', args: [pool] });
-      if (!registered) throw new Error('Pool tidak terdaftar pada factory ALMM.');
+      if (!registered) throw new Error('The pool is not registered with the ALMM factory.');
       const tokenId = BigInt(topUpTokenId);
       const ownerAbi = [{ type: 'function', name: 'ownerOf', stateMutability: 'view', inputs: [{ name: 'tokenId', type: 'uint256' }], outputs: [{ name: '', type: 'address' }] }] as const;
       const owner = await giwaPublicClient.readContract({ address: contracts.positionManager, abi: ownerAbi, functionName: 'ownerOf', args: [tokenId] });
@@ -605,7 +605,7 @@ export default function App() {
       const [state, context] = await Promise.all([sdk.getPoolState(), sdk.getPositionContext(tokenId, walletAccount)]);
       await requireAmmoraTokenPolicy(state.baseToken, state.quoteToken);
       const binCount = Number(context.upperBinId - context.lowerBinId + 1);
-      if (!Number.isInteger(binCount) || binCount < 1 || binCount > 64) throw new Error('Rentang posisi memiliki ' + binCount + ' bin. SDK membatasi penambahan maksimum 64 bin per transaksi.');
+      if (!Number.isInteger(binCount) || binCount < 1 || binCount > 64) throw new Error('The position range contains ' + binCount + ' bins. The SDK limits each transaction to a maximum of 64 bins.');
       const [baseDecimals, quoteDecimals] = await Promise.all([
         giwaPublicClient.readContract({ address: state.baseToken, abi: erc20Abi, functionName: 'decimals' }),
         giwaPublicClient.readContract({ address: state.quoteToken, abi: erc20Abi, functionName: 'decimals' }),
@@ -732,7 +732,7 @@ export default function App() {
         address: ammoraDeployment.contracts.liquidityMarketMaker.factory,
         abi: almmFactoryAbi, functionName: 'isPool', args: [pool],
       });
-      if (!registered) throw new Error('Pool posisi tidak terdaftar pada factory ALMM deployment ini.');
+      if (!registered) throw new Error('The position pool is not registered with this ALMM factory deployment.');
       const sdk = new ALMMClient(giwaPublicClient, pool, manager, ammoraDeployment.contracts.liquidityMarketMaker.binLens, ammoraClientOptions);
       const plan = await sdk.planRemovePositionLiquidity({
         tokenId,
@@ -837,7 +837,7 @@ export default function App() {
       const pool = getAddress(poolAddress);
       const contracts = ammoraDeployment.contracts.liquidityMarketMaker;
       const canonical = await giwaPublicClient.readContract({ address: contracts.factory, abi: almmFactoryAbi, functionName: 'isPool', args: [pool] });
-      if (!canonical) throw new Error('Pool tidak terdaftar pada ALMM Factory yang dipilih.');
+      if (!canonical) throw new Error('The pool is not registered with the selected ALMM Factory.');
       const sdk = new ALMMClient(giwaPublicClient, pool, contracts.positionManager, contracts.binLens, ammoraClientOptions);
       const livePoolState = await sdk.getPoolState();
       if (livePoolState.baseToken.toLowerCase() !== poolResult.baseToken.toLowerCase()
@@ -910,7 +910,7 @@ export default function App() {
       const pool = getAddress(swapReview.pool);
       const contracts = ammoraDeployment.contracts.liquidityMarketMaker;
       const canonical = await giwaPublicClient.readContract({ address: contracts.factory, abi: almmFactoryAbi, functionName: 'isPool', args: [pool] });
-      if (!canonical) throw new Error('Pool tidak lagi terdaftar pada factory.');
+      if (!canonical) throw new Error('The pool is no longer registered with the factory.');
       const sdk = new ALMMClient(giwaPublicClient, pool, contracts.positionManager, contracts.binLens, ammoraClientOptions);
       const livePoolState = await sdk.getPoolState();
       await requireAmmoraTokenPolicy(livePoolState.baseToken, livePoolState.quoteToken);
