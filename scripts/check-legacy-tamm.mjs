@@ -57,6 +57,8 @@ const poolAbi = [{
 const erc20Abi = [
   { type: 'function', name: 'symbol', stateMutability: 'view', inputs: [], outputs: [{ type: 'string' }] },
   { type: 'function', name: 'decimals', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint8' }] },
+  { type: 'function', name: 'balanceOf', stateMutability: 'view', inputs: [{ name: 'account', type: 'address' }], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'allowance', stateMutability: 'view', inputs: [{ name: 'owner', type: 'address' }, { name: 'spender', type: 'address' }], outputs: [{ type: 'uint256' }] },
 ];
 
 const chain = defineChain({
@@ -97,6 +99,9 @@ async function main() {
     readCodeAttestation(WETH, 'GIWA WETH'),
   ]);
   const readBlock = await client.getBlockNumber();
+  const walletAddress = process.env.TAMM_WALLET_ADDRESS
+    ? getAddress(process.env.TAMM_WALLET_ADDRESS)
+    : null;
 
   const [symbol, decimals, status, canonicalPool] = await Promise.all([
     client.readContract({ address: TOKEN, abi: erc20Abi, functionName: 'symbol' }),
@@ -104,6 +109,13 @@ async function main() {
     client.readContract({ address: CURVE, abi: curveAbi, functionName: 'status' }),
     client.readContract({ address: CURVE, abi: curveAbi, functionName: 'canonicalPool' }),
   ]);
+
+  const walletRead = walletAddress
+    ? await Promise.all([
+        client.readContract({ address: TOKEN, abi: erc20Abi, functionName: 'balanceOf', args: [walletAddress] }),
+        client.readContract({ address: TOKEN, abi: erc20Abi, functionName: 'allowance', args: [walletAddress, ROUTER] }),
+      ])
+    : null;
 
   const result = {
     chainId,
@@ -117,6 +129,15 @@ async function main() {
     router: ROUTER,
     status: Number(status),
     canonicalPool,
+    wallet: walletAddress && walletRead ? {
+      address: walletAddress,
+      balanceRaw: walletRead[0].toString(),
+      balance: formatUnits(walletRead[0], decimals),
+      router: ROUTER,
+      allowanceRaw: walletRead[1].toString(),
+      allowance: formatUnits(walletRead[1], decimals),
+      sellSimulationEligibility: walletRead[0] > 0n && walletRead[1] > 0n ? 'balance-and-allowance-present; router call still requires a wallet-context simulation' : 'blocked: wallet balance or router allowance is zero',
+    } : { skipped: 'Set TAMM_WALLET_ADDRESS to perform wallet-specific balance and allowance reads.' },
     route: 'blocked',
     readOnly: true,
     transactionsSent: 0,
