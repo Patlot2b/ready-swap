@@ -486,7 +486,7 @@ export default function App() {
     setCreatePoolLoading(true);
     try {
       const [activeChain, activeAccounts] = await Promise.all([getWalletProvider()!.request({ method: 'eth_chainId' }) as Promise<string>, getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>]);
-      if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID || activeAccounts[0]?.toLowerCase() !== account.toLowerCase()) throw new Error('Wallet account atau network berubah. Sambungkan kembali ke GIWA Sepolia.');
+      if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID || activeAccounts[0]?.toLowerCase() !== account.toLowerCase()) throw new Error('The wallet account or network changed. Reconnect to GIWA Sepolia.');
       const baseToken = getAddress(marketBase);
       const quoteToken = getAddress(marketQuote);
       if (BigInt(baseToken) >= BigInt(quoteToken)) throw new Error('The ALMM token order is not canonical. The Base address must be lower than the Quote address.');
@@ -531,7 +531,7 @@ export default function App() {
     setCreatePositionLoading(true);
     try {
       const [activeChain, activeAccounts] = await Promise.all([getWalletProvider()!.request({ method: 'eth_chainId' }) as Promise<string>, getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>]);
-      if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID || activeAccounts[0]?.toLowerCase() !== account.toLowerCase()) throw new Error('Wallet account atau network berubah. Sambungkan kembali ke GIWA Sepolia.');
+      if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID || activeAccounts[0]?.toLowerCase() !== account.toLowerCase()) throw new Error('The wallet account or network changed. Reconnect to GIWA Sepolia.');
       const pool = getAddress(poolAddress);
       const contracts = ammoraDeployment.contracts.liquidityMarketMaker;
       const canonical = await giwaPublicClient.readContract({ address: contracts.factory, abi: almmFactoryAbi, functionName: 'isPool', args: [pool] });
@@ -591,7 +591,7 @@ export default function App() {
     setTopUpLoading(true);
     try {
       const [activeChain, activeAccounts] = await Promise.all([getWalletProvider()!.request({ method: 'eth_chainId' }) as Promise<string>, getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>]);
-      if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID || activeAccounts[0]?.toLowerCase() !== account.toLowerCase()) throw new Error('Wallet account atau network berubah. Sambungkan kembali ke GIWA Sepolia.');
+      if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID || activeAccounts[0]?.toLowerCase() !== account.toLowerCase()) throw new Error('The wallet account or network changed. Reconnect to GIWA Sepolia.');
       const pool = getAddress(poolAddress);
       const contracts = ammoraDeployment.contracts.liquidityMarketMaker;
       const registered = await giwaPublicClient.readContract({ address: contracts.factory, abi: almmFactoryAbi, functionName: 'isPool', args: [pool] });
@@ -718,7 +718,7 @@ export default function App() {
         getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>,
       ]);
       if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID || activeAccounts[0]?.toLowerCase() !== account.toLowerCase()) {
-        throw new Error('Wallet account atau network berubah. Sambungkan kembali ke GIWA Sepolia.');
+        throw new Error('The wallet account or network changed. Reconnect to GIWA Sepolia.');
       }
       const walletAccount = getAddress(account);
       const tokenId = BigInt(withdrawTokenId);
