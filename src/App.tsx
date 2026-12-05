@@ -467,7 +467,7 @@ export default function App() {
         });
         for (const log of logs) if (log.args.tokenId !== undefined) received.add(log.args.tokenId);
       }
-      const owned: { tokenId: string; pool: string; lowerBinId: string; upperBinId: string }[] = [];
+      const owned: { tokenId: string; pool: string; lowerBinId: string; upperBinId: string; pair: string; binStep: string }[] = [];
       for (const tokenId of [...received].sort((a, b) => a < b ? -1 : a > b ? 1 : 0)) {
         const currentOwner = await giwaPublicClient.readContract({
           address: manager, abi: almmPositionManagerAbi, functionName: 'ownerOf', args: [tokenId], blockNumber: head,
