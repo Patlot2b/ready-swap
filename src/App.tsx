@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { createPublicClient, createWalletClient, custom, defineChain, erc20Abi, formatEther, formatUnits, getAddress, http, isAddress, parseEventLogs, parseUnits, zeroAddress } from 'viem';
-import { ALMMClient, ALMMFactoryClient, almmFactoryAbi, almmPositionManagerAbi, createAmmoraDeploymentSource, giwaSepoliaAutoRouteDeployment, giwaSepoliaAutoRoutePoolProfiles, minOutFromSlippage } from '@ammora-protocol/sdk';
+import { createPublicClient, createWalletClient, custom, defineChain, erc20Abi, formatEther, formatUnits, getAddress, http, isAddress, parseAbi, parseEventLogs, parseUnits, zeroAddress } from 'viem';
+import { ALMMClient, ALMMFactoryClient, almmFactoryAbi, almmPositionManagerAbi, minOutFromSlippage } from '@ammora-protocol/sdk';
 import { ArrowDownUp, ArrowLeftRight, BarChart3, ChevronDown, CircleHelp, Clock3, Droplets, ExternalLink, Globe2, LayoutGrid, LockKeyhole, Menu, Settings2, ShieldCheck, Wallet, X } from 'lucide-react';
 import { READY_TOKEN_ADDRESS, GIWA_WETH_ADDRESS, TOKEN_REGISTRY } from './tokenRegistry';
+import { ammoraClientOptions, ammoraDeployment, ammoraRegistryAddress } from './ammoraDeployment';
 
 type Eip1193Provider = {
   request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
@@ -41,7 +42,6 @@ function getWalletProvider(): Eip1193Provider | undefined {
 }
 const GIWA_TESTNET_CHAIN_ID = 91342;
 const GIWA_TESTNET_HEX = `0x${GIWA_TESTNET_CHAIN_ID.toString(16)}`;
-const ammoraDeployment = giwaSepoliaAutoRouteDeployment;
 const giwaPublicClient = createPublicClient({
   chain: defineChain({
     id: ammoraDeployment.chain.id,
@@ -51,10 +51,23 @@ const giwaPublicClient = createPublicClient({
   }),
   transport: http('https://sepolia-rpc.giwa.io', { retryCount: 0 }),
 });
-const ammoraClientOptions = {
-  deploymentSource: createAmmoraDeploymentSource([ammoraDeployment]),
-  factoryProfiles: giwaSepoliaAutoRoutePoolProfiles,
-};
+const ammoraRegistryAbi = parseAbi([
+  'function isPoolTokenSupported(address token) view returns (bool)',
+]);
+async function readAmmoraTokenPolicy(baseToken: `0x${string}`, quoteToken: `0x${string}`) {
+  const [baseSupported, quoteSupported] = await Promise.all([
+    giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: ammoraRegistryAbi, functionName: 'isPoolTokenSupported', args: [baseToken] }),
+    giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: ammoraRegistryAbi, functionName: 'isPoolTokenSupported', args: [quoteToken] }),
+  ]);
+  return { baseSupported, quoteSupported };
+}
+async function requireAmmoraTokenPolicy(baseToken: `0x${string}`, quoteToken: `0x${string}`) {
+  const policy = await readAmmoraTokenPolicy(baseToken, quoteToken);
+  if (!policy.baseSupported || !policy.quoteSupported) {
+    throw new Error('Ammora Registry belum mendukung kedua token untuk pool/trading. Periksa policy token; jangan melewati pemeriksaan ini.');
+  }
+  return policy;
+}
 type Tab = 'Swap' | 'Pools' | 'Markets' | 'Portfolio';
 type SwapReview = {
   pool: string;
@@ -95,7 +108,7 @@ export default function App() {
   const [marketBinStep, setMarketBinStep] = useState('10');
   const [marketLoading, setMarketLoading] = useState(false);
   const [marketError, setMarketError] = useState('');
-  const [marketResult, setMarketResult] = useState<{ route: string; existingPool: string; predictedPool: string; issues: string[]; baseSymbol: string; quoteSymbol: string; baseDecimals: number; quoteDecimals: number } | null>(null);
+  const [marketResult, setMarketResult] = useState<{ route: string; existingPool: string; predictedPool: string; issues: string[]; baseSymbol: string; quoteSymbol: string; baseDecimals: number; quoteDecimals: number; basePolicySupported: boolean; quotePolicySupported: boolean } | null>(null);
   const [createPoolLoading, setCreatePoolLoading] = useState(false);
   const [createdPoolTx, setCreatedPoolTx] = useState('');
   const [positionBaseAmount, setPositionBaseAmount] = useState('');
@@ -297,6 +310,7 @@ export default function App() {
       if (!baseSymbol.trim() || !quoteSymbol.trim() || baseDecimals > 36 || quoteDecimals > 36) {
         throw new Error('Metadata ERC-20 tidak valid atau decimals di luar batas pemeriksaan.');
       }
+      const { baseSupported: basePolicySupported, quoteSupported: quotePolicySupported } = await readAmmoraTokenPolicy(baseToken, quoteToken);
       const factoryAddress = ammoraDeployment.contracts.liquidityMarketMaker.factory;
       const factory = new ALMMFactoryClient(giwaPublicClient, factoryAddress, ammoraClientOptions);
       const preflight = await factory.getPoolCreationPreflight({ baseToken, quoteToken, binStepBps, activeId: 0 });
@@ -310,11 +324,17 @@ export default function App() {
         route: existing ? 'existing-pool' : 'no-existing-pool',
         existingPool: existing ? preflight.existingPool : 'Tidak ditemukan',
         predictedPool: preflight.predictedPool,
-        issues: preflight.issues,
+        issues: [
+          ...preflight.issues,
+          ...(!basePolicySupported ? [`Ammora Registry belum mendukung token Base ${baseSymbol}.`] : []),
+          ...(!quotePolicySupported ? [`Ammora Registry belum mendukung token Quote ${quoteSymbol}.`] : []),
+        ],
         baseSymbol,
         quoteSymbol,
         baseDecimals,
         quoteDecimals,
+        basePolicySupported,
+        quotePolicySupported,
       });
     } catch (error) {
       setMarketError(error instanceof Error ? error.message : 'Market discovery gagal dibaca.');
@@ -341,6 +361,7 @@ export default function App() {
       const baseToken = getAddress(marketBase);
       const quoteToken = getAddress(marketQuote);
       if (BigInt(baseToken) >= BigInt(quoteToken)) throw new Error('Urutan token ALMM tidak kanonis. Base harus memiliki alamat lebih kecil daripada Quote.');
+      await requireAmmoraTokenPolicy(baseToken, quoteToken);
       const [baseCode, quoteCode] = await Promise.all([giwaPublicClient.getBytecode({ address: baseToken }), giwaPublicClient.getBytecode({ address: quoteToken })]);
       if (!baseCode || baseCode === '0x' || !quoteCode || quoteCode === '0x') throw new Error('Bytecode token tidak ditemukan. Pembuatan pool dibatalkan.');
       const factoryAddress = ammoraDeployment.contracts.liquidityMarketMaker.factory;
@@ -380,6 +401,7 @@ export default function App() {
       if (!canonical) throw new Error('Pool tidak lagi terdaftar pada factory ALMM.');
       const sdk = new ALMMClient(giwaPublicClient, pool, contracts.positionManager, contracts.binLens, ammoraClientOptions);
       const state = await sdk.getPoolState();
+      await requireAmmoraTokenPolicy(state.baseToken, state.quoteToken);
       const [baseDecimals, quoteDecimals, baseSymbol, quoteSymbol] = await Promise.all([
         giwaPublicClient.readContract({ address: state.baseToken, abi: erc20Abi, functionName: 'decimals' }),
         giwaPublicClient.readContract({ address: state.quoteToken, abi: erc20Abi, functionName: 'decimals' }),
@@ -444,6 +466,7 @@ export default function App() {
       if (owner.toLowerCase() !== walletAccount.toLowerCase()) throw new Error('NFT posisi ini bukan milik wallet yang sedang terhubung.');
       const sdk = new ALMMClient(giwaPublicClient, pool, contracts.positionManager, contracts.binLens, ammoraClientOptions);
       const [state, context] = await Promise.all([sdk.getPoolState(), sdk.getPositionContext(tokenId, walletAccount)]);
+      await requireAmmoraTokenPolicy(state.baseToken, state.quoteToken);
       const binCount = Number(context.upperBinId - context.lowerBinId + 1);
       if (!Number.isInteger(binCount) || binCount < 1 || binCount > 64) throw new Error('Rentang posisi memiliki ' + binCount + ' bin. SDK membatasi penambahan maksimum 64 bin per transaksi.');
       const [baseDecimals, quoteDecimals] = await Promise.all([
@@ -753,6 +776,7 @@ export default function App() {
       if (!canonical) throw new Error('Pool tidak lagi terdaftar pada factory.');
       const sdk = new ALMMClient(giwaPublicClient, pool, contracts.positionManager, contracts.binLens, ammoraClientOptions);
       const livePoolState = await sdk.getPoolState();
+      await requireAmmoraTokenPolicy(livePoolState.baseToken, livePoolState.quoteToken);
       const expectedInputToken = quoteDirection === 'base-to-quote' ? livePoolState.baseToken : livePoolState.quoteToken;
       const expectedOutputToken = quoteDirection === 'base-to-quote' ? livePoolState.quoteToken : livePoolState.baseToken;
       if (expectedInputToken.toLowerCase() !== swapReview.inputToken.toLowerCase()
@@ -865,6 +889,7 @@ export default function App() {
       const isCanonicalPool = await giwaPublicClient.readContract({ address: contracts.factory, abi: almmFactoryAbi, functionName: 'isPool', args: [pool] });
       if (!isCanonicalPool) throw new Error('Pool tidak lagi terverifikasi pada ALMM Factory.');
       const sdk = new ALMMClient(giwaPublicClient, pool, contracts.positionManager, contracts.binLens, ammoraClientOptions);
+      await requireAmmoraTokenPolicy(poolResult.baseToken, poolResult.quoteToken);
       const baseForQuote = quoteDirection === 'base-to-quote';
       const inputDecimals = baseForQuote ? poolResult.baseDecimals : poolResult.quoteDecimals;
       const outputDecimals = baseForQuote ? poolResult.quoteDecimals : poolResult.baseDecimals;
