@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPublicClient, createWalletClient, custom, defineChain, erc20Abi, formatEther, formatUnits, getAddress, http, isAddress, parseEventLogs, parseUnits, zeroAddress } from 'viem';
-import { ALMMClient, ALMMFactoryClient, almmFactoryAbi, createAmmoraDeploymentSource, giwaSepoliaAutoRouteDeployment, giwaSepoliaAutoRoutePoolProfiles, minOutFromSlippage } from '@ammora-protocol/sdk';
+import { ALMMClient, ALMMFactoryClient, almmFactoryAbi, almmPositionManagerAbi, createAmmoraDeploymentSource, giwaSepoliaAutoRouteDeployment, giwaSepoliaAutoRoutePoolProfiles, minOutFromSlippage } from '@ammora-protocol/sdk';
 import { ArrowDownUp, ArrowLeftRight, BarChart3, ChevronDown, CircleHelp, Clock3, Droplets, ExternalLink, Globe2, LayoutGrid, LockKeyhole, Menu, Settings2, ShieldCheck, Wallet, X } from 'lucide-react';
 import { READY_TOKEN_ADDRESS, GIWA_WETH_ADDRESS, TOKEN_REGISTRY } from './tokenRegistry';
 
@@ -82,6 +82,14 @@ export default function App() {
   const [swapReview, setSwapReview] = useState<SwapReview | null>(null);
   const [swapActionLoading, setSwapActionLoading] = useState(false);
   const [swapTxHash, setSwapTxHash] = useState('');
+  const [lpPositions, setLpPositions] = useState<{ tokenId: string; pool: string; lowerBinId: string; upperBinId: string }[]>([]);
+  const [lpLoading, setLpLoading] = useState(false);
+  const [lpError, setLpError] = useState('');
+  const [withdrawTokenId, setWithdrawTokenId] = useState('');
+  const [withdrawSharePercent, setWithdrawSharePercent] = useState('100');
+  const [withdrawLoading, setWithdrawLoading] = useState(false);
+  const [withdrawTx, setWithdrawTx] = useState('');
+
 
   const isTestnet = chainId === GIWA_TESTNET_CHAIN_ID;
   const chainLabel = chainId === null ? 'Network not connected' : isTestnet ? 'GIWA Testnet' : `Unsupported network (${chainId})`;
@@ -432,6 +440,120 @@ export default function App() {
     finally { setTopUpLoading(false); }
   }
 
+
+  async function loadOwnedAlmmPositions() {
+    setLpError('');
+    if (!account || !isTestnet) { setLpError('Hubungkan wallet pada GIWA Sepolia untuk membaca posisi LP.'); return; }
+    setLpLoading(true);
+    try {
+      const owner = getAddress(account);
+      const manager = ammoraDeployment.contracts.liquidityMarketMaker.positionManager;
+      const head = await giwaPublicClient.getBlockNumber({ cacheTime: 0 });
+      const received = new Set<bigint>();
+      const chunkSize = 50_000n;
+      for (let fromBlock = ammoraDeployment.startBlock; fromBlock <= head; fromBlock += chunkSize) {
+        const toBlock = fromBlock + chunkSize - 1n > head ? head : fromBlock + chunkSize - 1n;
+        const logs = await giwaPublicClient.getContractEvents({
+          address: manager,
+          abi: [{ type: 'event', name: 'Transfer', inputs: [
+            { indexed: true, name: 'from', type: 'address' },
+            { indexed: true, name: 'to', type: 'address' },
+            { indexed: true, name: 'tokenId', type: 'uint256' },
+          ] }] as const,
+          eventName: 'Transfer',
+          args: { to: owner },
+          fromBlock,
+          toBlock,
+        });
+        for (const log of logs) if (log.args.tokenId !== undefined) received.add(log.args.tokenId);
+      }
+      const owned: { tokenId: string; pool: string; lowerBinId: string; upperBinId: string }[] = [];
+      for (const tokenId of [...received].sort((a, b) => a < b ? -1 : a > b ? 1 : 0)) {
+        const currentOwner = await giwaPublicClient.readContract({
+          address: manager, abi: almmPositionManagerAbi, functionName: 'ownerOf', args: [tokenId], blockNumber: head,
+        });
+        if (currentOwner.toLowerCase() !== owner.toLowerCase()) continue;
+        const position = await giwaPublicClient.readContract({
+          address: manager, abi: almmPositionManagerAbi, functionName: 'positions', args: [tokenId], blockNumber: head,
+        });
+        owned.push({
+          tokenId: tokenId.toString(),
+          pool: position[0],
+          lowerBinId: position[1].toString(),
+          upperBinId: position[2].toString(),
+        });
+      }
+      setLpPositions(owned);
+      setNotice(owned.length ? `Ditemukan ${owned.length} posisi ALMM milik wallet.` : 'Tidak ada NFT posisi ALMM yang saat ini dimiliki wallet ini.');
+    } catch (error) {
+      setLpError(error instanceof Error ? error.message : 'Gagal membaca riwayat transfer NFT posisi.');
+    } finally { setLpLoading(false); }
+  }
+
+  async function withdrawAlmmLiquidity() {
+    setLpError('');
+    setWithdrawTx('');
+    if (!account || !isTestnet || !window.ethereum) { setLpError('Hubungkan wallet pada GIWA Sepolia terlebih dahulu.'); return; }
+    if (!/^\\d+$/.test(withdrawTokenId) || BigInt(withdrawTokenId || '0') <= 0n) { setLpError('Masukkan ID NFT posisi yang valid.'); return; }
+    const sharePercent = Number(withdrawSharePercent);
+    if (!Number.isFinite(sharePercent) || sharePercent <= 0 || sharePercent > 100) { setLpError('Persentase penarikan harus di atas 0% dan maksimal 100%.'); return; }
+    setWithdrawLoading(true);
+    try {
+      const [activeChain, activeAccounts] = await Promise.all([
+        window.ethereum.request({ method: 'eth_chainId' }) as Promise<string>,
+        window.ethereum.request({ method: 'eth_accounts' }) as Promise<string[]>,
+      ]);
+      if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID || activeAccounts[0]?.toLowerCase() !== account.toLowerCase()) {
+        throw new Error('Wallet account atau network berubah. Sambungkan kembali ke GIWA Sepolia.');
+      }
+      const walletAccount = getAddress(account);
+      const tokenId = BigInt(withdrawTokenId);
+      const position = lpPositions.find(item => item.tokenId === withdrawTokenId);
+      if (!position) throw new Error('NFT belum ada dalam daftar posisi wallet. Muat ulang Portfolio dan pilih ID yang terdaftar.');
+      const manager = ammoraDeployment.contracts.liquidityMarketMaker.positionManager;
+      const owner = await giwaPublicClient.readContract({ address: manager, abi: almmPositionManagerAbi, functionName: 'ownerOf', args: [tokenId] });
+      if (owner.toLowerCase() !== walletAccount.toLowerCase()) throw new Error('Wallet yang terhubung bukan pemilik NFT posisi ini.');
+      const pool = getAddress(position.pool);
+      const registered = await giwaPublicClient.readContract({
+        address: ammoraDeployment.contracts.liquidityMarketMaker.factory,
+        abi: almmFactoryAbi, functionName: 'isPool', args: [pool],
+      });
+      if (!registered) throw new Error('Pool posisi tidak terdaftar pada factory ALMM deployment ini.');
+      const sdk = new ALMMClient(giwaPublicClient, pool, manager, ammoraDeployment.contracts.liquidityMarketMaker.binLens, ammoraClientOptions);
+      const plan = await sdk.planRemovePositionLiquidity({
+        tokenId,
+        shareBps: Math.round(sharePercent * 100),
+        caller: walletAccount,
+        recipient: walletAccount,
+        deadline: BigInt(Math.floor(Date.now() / 1000) + 600),
+      });
+      if (!plan.transactions.length) throw new Error('SDK tidak menghasilkan transaksi penarikan. Tidak ada transaksi yang dikirim.');
+      const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(window.ethereum as never) });
+      for (const transaction of plan.transactions) {
+        await giwaPublicClient.call({
+          account: walletAccount,
+          to: transaction.to,
+          data: transaction.data,
+          value: transaction.value ?? 0n,
+        });
+        const hash = await wallet.sendTransaction({
+          account: walletAccount,
+          chain: giwaPublicClient.chain,
+          to: transaction.to,
+          data: transaction.data,
+          value: transaction.value ?? 0n,
+        });
+        const receipt = await giwaPublicClient.waitForTransactionReceipt({ hash });
+        if (receipt.status !== 'success') throw new Error('Penarikan likuiditas gagal. Periksa transaksi dan jangan kirim ulang otomatis: ' + hash);
+        setWithdrawTx(hash);
+      }
+      setNotice(`Permintaan penarikan ${sharePercent}% dari posisi NFT #${withdrawTokenId} berhasil dikonfirmasi.`);
+      await loadOwnedAlmmPositions();
+    } catch (error) {
+      setLpError(error instanceof Error ? error.message : 'Penarikan likuiditas dibatalkan atau gagal.');
+    } finally { setWithdrawLoading(false); }
+  }
+
   async function wrapEthForSwap() {
     setQuoteError('');
     if (!account || !isTestnet || !window.ethereum || !poolResult
@@ -737,7 +859,7 @@ export default function App() {
 
       {tab === 'Pools' && <section className="pool-page"><div className="empty-state market-discovery"><div className="empty-icon"><BarChart3 size={26}/></div><h2>Find an ALMM market.</h2><p>Target READY SWAP: READY / ETH. ALMM memerlukan aset ERC-20, jadi ETH native harus diwakili WETH. Pemeriksaan ini memvalidasi bytecode dan metadata ERC-20 serta membaca preflight factory. Jika pool belum ada, Anda dapat membuatnya; setelah itu sediakan likuiditas awal melalui posisi ALMM.</p><div className="market-fields"><label>Base token address<input value={marketBase} onChange={e => setMarketBase(e.target.value)} placeholder="GIWA WETH address (Base)"/></label><label>Quote token address<input value={marketQuote} onChange={e => setMarketQuote(e.target.value)} placeholder="READY token address (Quote)"/></label><label>Bin step (bps)<input value={marketBinStep} onChange={e => setMarketBinStep(e.target.value)} inputMode="numeric"/></label></div><button className="primary-button market-button" onClick={discoverMarket} disabled={marketLoading}>{marketLoading ? 'Searching factory…' : 'Find market'}</button>{marketError && <p className="pool-error" role="alert">{marketError}</p>}{marketResult && <div className="market-result"><div><span>Verified ERC-20 pair</span><b>{marketResult.baseSymbol} ({marketResult.baseDecimals}) / {marketResult.quoteSymbol} ({marketResult.quoteDecimals})</b></div><div><span>Discovery result</span><b>{marketResult.route === 'existing-pool' ? 'Existing pool found' : 'No existing pool for this key'}</b></div><div><span>Existing pool</span><b>{marketResult.existingPool}</b></div><div><span>Predicted address (not deployed)</span><b>{marketResult.predictedPool}</b></div><div><span>Factory preflight issues</span><b>{marketResult.issues.length ? marketResult.issues.join(', ') : 'None reported'}</b></div>{marketResult.route === 'existing-pool' ? <p>Alamat pool sudah dimasukkan ke pemeriksa di bawah. Tekan Inspect pool untuk membaca state dan membuka quote.</p> : <><p>Preflight tidak menemukan pool untuk pasangan dan bin step ini. Jika wallet terhubung ke GIWA Sepolia dan tidak ada masalah policy, Anda dapat membuat pool melalui Ammora SDK.</p><button className="primary-button" onClick={createAlmmPool} disabled={createPoolLoading || !account || !isTestnet || marketResult.issues.length > 0}>{createPoolLoading ? 'Menunggu wallet / konfirmasi…' : 'Create pool with Ammora SDK'}</button>{!account && <p>Hubungkan wallet terlebih dahulu. Transaksi hanya dikirim setelah Anda menyetujuinya di wallet.</p>}{account && !isTestnet && <p>Ganti jaringan wallet ke GIWA Sepolia untuk mengaktifkan pembuatan pool.</p>}</>}{createdPoolTx && <p>Transaction: <a href={'https://sepolia-explorer.giwa.io/tx/' + createdPoolTx} target="_blank" rel="noreferrer">{createdPoolTx}</a></p>}{marketResult.route === 'existing-pool' && isAddress(poolAddress) && <div className="position-create"><h3>Provide initial liquidity</h3><p>Open a new balanced ALMM position across bins around the current active price. Token approvals and position creation are separate wallet confirmations.</p><div className="market-fields"><label>Base amount ({marketResult.baseSymbol})<input value={positionBaseAmount} onChange={e => setPositionBaseAmount(e.target.value)} inputMode="decimal" placeholder="0.0"/></label><label>Quote amount ({marketResult.quoteSymbol})<input value={positionQuoteAmount} onChange={e => setPositionQuoteAmount(e.target.value)} inputMode="decimal" placeholder="0.0"/></label><label>Range width (bins each side)<input value={positionWidth} onChange={e => setPositionWidth(e.target.value)} inputMode="numeric"/></label></div><button className="primary-button market-button" onClick={createAlmmPosition} disabled={createPositionLoading || !account || !isTestnet}>{createPositionLoading ? 'Preparing / confirming position…' : 'Create liquidity position'}</button>{createdPosition && <p>Position NFT #{createdPosition.tokenId} · <a href={'https://sepolia-explorer.giwa.io/tx/' + createdPosition.tx} target="_blank" rel="noreferrer">View transaction</a></p>}<div className="position-topup"><h3>Add liquidity to an existing position</h3><p>Only the connected wallet that owns the position NFT can add liquidity. The existing bin range is read from chain.</p><div className="market-fields"><label>Position NFT ID<input value={topUpTokenId} onChange={e => setTopUpTokenId(e.target.value)} inputMode="numeric" placeholder="e.g. 1"/></label><label>Additional Base ({marketResult.baseSymbol})<input value={topUpBaseAmount} onChange={e => setTopUpBaseAmount(e.target.value)} inputMode="decimal" placeholder="0.0"/></label><label>Additional Quote ({marketResult.quoteSymbol})<input value={topUpQuoteAmount} onChange={e => setTopUpQuoteAmount(e.target.value)} inputMode="decimal" placeholder="0.0"/></label></div><button className="primary-button market-button" onClick={addLiquidityToPosition} disabled={topUpLoading || !account || !isTestnet}>{topUpLoading ? 'Preparing / confirming top-up…' : 'Add liquidity to NFT'}</button>{topUpTx && <p>Liquidity added · <a href={'https://sepolia-explorer.giwa.io/tx/' + topUpTx} target="_blank" rel="noreferrer">View transaction</a></p>}</div></div>}</div>}<div className="pool-readonly-note"><LockKeyhole size={13}/> ETH native tidak dimasukkan langsung ke ALMM. WETH GIWA: {GIWA_WETH_ADDRESS}. READY: {READY_TOKEN_ADDRESS}. Token registry: {TOKEN_REGISTRY.filter(token => token.enabled).map(token => token.symbol).join(', ')}. Pair ini masih perlu lolos pemeriksaan runtime, policy token, dan ketersediaan pool.</div></div><div className="empty-state pool-inspector"><div className="empty-icon"><Droplets size={26}/></div><h2>Inspect an ALMM pool.</h2><p>Masukkan alamat pool GIWA Testnet untuk membaca pasangan token dan kondisi bin secara read-only melalui Ammora SDK.</p><div className="pool-input-row"><input value={poolAddress} onChange={e => setPoolAddress(e.target.value)} placeholder="0x… alamat ALMM pool" aria-label="ALMM pool contract address"/><button className="primary-button" onClick={inspectPool} disabled={poolLoading}>{poolLoading ? 'Memeriksa…' : 'Inspect pool'}</button></div>{poolError && <p className="pool-error" role="alert">{poolError}</p>}{poolResult && <><div className="pool-result"><div><span>Token pair</span><b>{poolResult.pair}</b></div><div><span>Bin step</span><b>{poolResult.binStep} bps</b></div><div><span>Active bin</span><b>{poolResult.activeBin}</b></div><div><span>Current fee</span><b>{poolResult.fee}</b></div><div><span>Pool status</span><b>{poolResult.status}</b></div></div><div className="quote-panel"><h3>Read-only swap quote</h3><p>Simulasi harga dari pool yang sudah diperiksa. Tidak ada approval atau transaksi.</p><div className="quote-direction"><button className={quoteDirection === 'quote-to-base' ? 'selected' : ''} onClick={() => {setQuoteDirection('quote-to-base');setQuoteResult(null)}}>{poolResult.quoteSymbol} → {poolResult.baseSymbol}</button><button className={quoteDirection === 'base-to-quote' ? 'selected' : ''} onClick={() => {setQuoteDirection('base-to-quote');setQuoteResult(null)}}>{poolResult.baseSymbol} → {poolResult.quoteSymbol}</button></div><label className="quote-label" htmlFor="quote-amount">Input amount ({quoteDirection === 'base-to-quote' ? poolResult.baseSymbol : poolResult.quoteSymbol})</label><input id="quote-amount" className="quote-amount" value={quoteAmount} onChange={e => setQuoteAmount(e.target.value)} placeholder="0.0" inputMode="decimal"/><button className="primary-button quote-button" onClick={getSwapQuote} disabled={quoteLoading}>{quoteLoading ? 'Calculating quote…' : 'Get quote'}</button>{quoteError && <p className="pool-error" role="alert">{quoteError}</p>}{quoteResult && <div className="quote-result"><div><span>Input used</span><b>{quoteResult.input}</b></div><div><span>Estimated output</span><b>{quoteResult.output}</b></div><div><span>Minimum output</span><b>{quoteResult.minimum}</b></div><div><span>Unfilled input</span><b>{quoteResult.unfilled}</b></div><div><span>Pool fee / slippage</span><b>{quoteResult.fee}</b></div></div>}{quoteResult?.partial && <p className="pool-error">Pool tidak dapat mengisi seluruh input pada rentang likuiditas saat ini. Quote ini tidak boleh dieksekusi sebagai swap penuh.</p>}</div></>}<div className="pool-readonly-note"><LockKeyhole size={13}/> Pemeriksaan hanya membaca data kontrak. Tidak ada approval atau transaksi.</div></div><div className="pool-boundary"><b>Belum ada pool otomatis yang dipilih.</b><p>Keanggotaan pool pada factory ALMM deployment terpilih diperiksa sebelum membaca state. Pemeriksaan ini tetap tidak menjamin likuiditas tersedia dan tidak mengaktifkan swap atau pengelolaan LP.</p></div></section>}
       {tab === 'Markets' && <section className="empty-state"><div className="empty-icon"><BarChart3 size={26}/></div><h2>Find your next market.</h2><p>Token pairs, prices, volume, and charts will be shown when a reliable GIWA Testnet market data source is connected.</p></section>}
-      {tab === 'Portfolio' && <section className="empty-state"><div className="empty-icon"><LayoutGrid size={26}/></div><h2>Your assets, in one place.</h2><p>Connect a wallet to prepare your portfolio view. Token balances and LP positions will populate after their on-chain data sources are integrated.</p>{!account && <button className="primary-button compact" onClick={connectWallet}>Connect wallet</button>}</section>}
+      {tab === 'Portfolio' && <section className="pool-page"><div className="empty-state market-discovery"><div className="empty-icon"><LayoutGrid size={26}/></div><h2>Your liquidity positions.</h2><p>Portfolio membaca NFT ALMM dari riwayat ERC-721 Transfer pada GIWA Sepolia, lalu memverifikasi ownerOf dan detail posisi langsung dari chain. Riwayat dibaca per blok agar sesuai batas RPC.</p><button className="primary-button market-button" onClick={loadOwnedAlmmPositions} disabled={lpLoading || !account || !isTestnet}>{lpLoading ? 'Scanning wallet positions…' : 'Refresh LP positions'}</button>{!account && <button className="secondary-button" onClick={connectWallet}>Connect wallet</button>}{account && !isTestnet && <p className="pool-error">Ganti jaringan wallet ke GIWA Sepolia untuk melihat posisi.</p>}{lpError && <p className="pool-error" role="alert">{lpError}</p>}{lpPositions.length > 0 && <div className="market-result">{lpPositions.map(position => <div key={position.tokenId}><span>ALMM Position NFT #{position.tokenId}</span><b>{shortAddress(position.pool)} · bins {position.lowerBinId}–{position.upperBinId}</b></div>)}</div>}{account && isTestnet && lpPositions.length === 0 && !lpLoading && <p>Tekan Refresh LP positions untuk memindai NFT milik wallet.</p>}</div><div className="empty-state market-discovery"><h2>Withdraw liquidity.</h2><p>Penarikan memakai rencana resmi Ammora SDK 0.3.9. Masukkan NFT yang muncul pada daftar di atas. Wallet akan meminta konfirmasi transaksi.</p><div className="market-fields"><label>Position NFT ID<input value={withdrawTokenId} onChange={e => setWithdrawTokenId(e.target.value)} inputMode="numeric" placeholder="e.g. 1"/></label><label>Withdraw share (%)<input value={withdrawSharePercent} onChange={e => setWithdrawSharePercent(e.target.value)} inputMode="decimal" placeholder="100"/></label></div><button className="primary-button market-button" onClick={withdrawAlmmLiquidity} disabled={withdrawLoading || !account || !isTestnet}>{withdrawLoading ? 'Preparing / confirming withdrawal…' : 'Withdraw liquidity'}</button>{withdrawTx && <p>Withdrawal transaction: <a href={'https://sepolia-explorer.giwa.io/tx/' + withdrawTx} target="_blank" rel="noreferrer">{withdrawTx}</a></p>}{lpError && <p className="pool-error" role="alert">{lpError}</p>}</div></section>}
 
       <section className="bottom-banner"><div className="banner-icon"><ShieldCheck size={20}/></div><div><b>Testnet first. Safety always.</b><p>READY SWAP is currently configured for GIWA Testnet only. Never enter your seed phrase or private key.</p></div><span className="banner-status"><span className="pulse-dot"/>TESTNET ONLY</span></section>
     </main>
