@@ -24,3 +24,19 @@ jobs:
         run: npm run typecheck
       - name: Production build
         run: npm run build
+
+  unified-readonly-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Verify unified deployment and token policy (read-only)
+        run: node scripts/check-almm-unified-profile.mjs
+      - name: Inspect READY, TAMM, and implementation source metadata (read-only)
+        timeout-minutes: 2
+        run: node scripts/inspect-token-source.mjs

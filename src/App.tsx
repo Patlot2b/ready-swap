@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { createPublicClient, createWalletClient, custom, defineChain, erc20Abi, formatEther, formatUnits, getAddress, http, isAddress, parseEventLogs, parseUnits, zeroAddress } from 'viem';
-import { ALMMClient, ALMMFactoryClient, almmFactoryAbi, almmPositionManagerAbi, createAmmoraDeploymentSource, giwaSepoliaAutoRouteDeployment, giwaSepoliaAutoRoutePoolProfiles, minOutFromSlippage } from '@ammora-protocol/sdk';
+import { createPublicClient, createWalletClient, custom, defineChain, erc20Abi, formatEther, formatUnits, getAddress, http, isAddress, parseAbi, parseEventLogs, parseUnits, zeroAddress } from 'viem';
+import { ALMMClient, ALMMFactoryClient, almmFactoryAbi, almmPositionManagerAbi, buildRegisterStandardToken, getALMMBinIdFromPriceX128, planERC20Approvals, minOutFromSlippage } from '@ammora-protocol/sdk';
 import { ArrowDownUp, ArrowLeftRight, BarChart3, ChevronDown, CircleHelp, Clock3, Droplets, ExternalLink, Globe2, LayoutGrid, LockKeyhole, Menu, Settings2, ShieldCheck, Wallet, X } from 'lucide-react';
 import { READY_TOKEN_ADDRESS, GIWA_WETH_ADDRESS, TOKEN_REGISTRY } from './tokenRegistry';
+import { ammoraClientOptions, ammoraDeployment, ammoraRegistryAddress } from './ammoraDeployment';
 
 type Eip1193Provider = {
   request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
@@ -41,7 +42,6 @@ function getWalletProvider(): Eip1193Provider | undefined {
 }
 const GIWA_TESTNET_CHAIN_ID = 91342;
 const GIWA_TESTNET_HEX = `0x${GIWA_TESTNET_CHAIN_ID.toString(16)}`;
-const ammoraDeployment = giwaSepoliaAutoRouteDeployment;
 const giwaPublicClient = createPublicClient({
   chain: defineChain({
     id: ammoraDeployment.chain.id,
@@ -51,10 +51,28 @@ const giwaPublicClient = createPublicClient({
   }),
   transport: http('https://sepolia-rpc.giwa.io', { retryCount: 0 }),
 });
-const ammoraClientOptions = {
-  deploymentSource: createAmmoraDeploymentSource([ammoraDeployment]),
-  factoryProfiles: giwaSepoliaAutoRoutePoolProfiles,
-};
+const ammoraRegistryAbi = parseAbi([
+  'function isPoolTokenSupported(address token) view returns (bool)',
+]);
+const readyRegistrationAbi = parseAbi([
+  'event StandardTokenRegistered(address indexed token,address indexed prover,uint256 probeAmount)',
+  'function policy(address) view returns (uint8,bool,bool,bool)',
+  'function ownerPolicyConfigured(address) view returns (bool)',
+]);
+async function readAmmoraTokenPolicy(baseToken: `0x${string}`, quoteToken: `0x${string}`) {
+  const [baseSupported, quoteSupported] = await Promise.all([
+    giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: ammoraRegistryAbi, functionName: 'isPoolTokenSupported', args: [baseToken] }),
+    giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: ammoraRegistryAbi, functionName: 'isPoolTokenSupported', args: [quoteToken] }),
+  ]);
+  return { baseSupported, quoteSupported };
+}
+async function requireAmmoraTokenPolicy(baseToken: `0x${string}`, quoteToken: `0x${string}`) {
+  const policy = await readAmmoraTokenPolicy(baseToken, quoteToken);
+  if (!policy.baseSupported || !policy.quoteSupported) {
+    throw new Error('Ammora Registry belum mendukung kedua token untuk pool/trading. Periksa policy token; jangan melewati pemeriksaan ini.');
+  }
+  return policy;
+}
 type Tab = 'Swap' | 'Pools' | 'Markets' | 'Portfolio';
 type SwapReview = {
   pool: string;
@@ -93,11 +111,15 @@ export default function App() {
   const [marketBase, setMarketBase] = useState<string>(GIWA_WETH_ADDRESS);
   const [marketQuote, setMarketQuote] = useState<string>(READY_TOKEN_ADDRESS);
   const [marketBinStep, setMarketBinStep] = useState('10');
+  const [marketInitialPrice, setMarketInitialPrice] = useState('');
   const [marketLoading, setMarketLoading] = useState(false);
   const [marketError, setMarketError] = useState('');
-  const [marketResult, setMarketResult] = useState<{ route: string; existingPool: string; predictedPool: string; issues: string[]; baseSymbol: string; quoteSymbol: string; baseDecimals: number; quoteDecimals: number } | null>(null);
+  const [marketResult, setMarketResult] = useState<{ route: string; existingPool: string; predictedPool: string; issues: string[]; baseSymbol: string; quoteSymbol: string; baseDecimals: number; quoteDecimals: number; basePolicySupported: boolean; quotePolicySupported: boolean; initialBinId: number | null } | null>(null);
   const [createPoolLoading, setCreatePoolLoading] = useState(false);
   const [createdPoolTx, setCreatedPoolTx] = useState('');
+  const [readyProbeAmountRaw, setReadyProbeAmountRaw] = useState('1');
+  const [readyRegistrationLoading, setReadyRegistrationLoading] = useState<'idle' | 'approve' | 'register'>('idle');
+  const [readyRegistrationTx, setReadyRegistrationTx] = useState('');
   const [positionBaseAmount, setPositionBaseAmount] = useState('');
   const [positionQuoteAmount, setPositionQuoteAmount] = useState('');
   const [positionWidth, setPositionWidth] = useState('2');
@@ -297,6 +319,12 @@ export default function App() {
       if (!baseSymbol.trim() || !quoteSymbol.trim() || baseDecimals > 36 || quoteDecimals > 36) {
         throw new Error('Metadata ERC-20 tidak valid atau decimals di luar batas pemeriksaan.');
       }
+      const { baseSupported: basePolicySupported, quoteSupported: quotePolicySupported } = await readAmmoraTokenPolicy(baseToken, quoteToken);
+      let initialBinId: number | null = null;
+      if (/^(0|[1-9]\d*)(\.\d{1,18})?$/.test(marketInitialPrice) && Number(marketInitialPrice) > 0) {
+        const initialPriceX128 = parseUnits(marketInitialPrice, 18) * 2n ** 128n * 10n ** BigInt(quoteDecimals) / (10n ** 18n * 10n ** BigInt(baseDecimals));
+        initialBinId = getALMMBinIdFromPriceX128(initialPriceX128, binStepBps);
+      }
       const factoryAddress = ammoraDeployment.contracts.liquidityMarketMaker.factory;
       const factory = new ALMMFactoryClient(giwaPublicClient, factoryAddress, ammoraClientOptions);
       const preflight = await factory.getPoolCreationPreflight({ baseToken, quoteToken, binStepBps, activeId: 0 });
@@ -310,11 +338,18 @@ export default function App() {
         route: existing ? 'existing-pool' : 'no-existing-pool',
         existingPool: existing ? preflight.existingPool : 'Tidak ditemukan',
         predictedPool: preflight.predictedPool,
-        issues: preflight.issues,
+        issues: [
+          ...preflight.issues,
+          ...(!basePolicySupported ? [`Ammora Registry belum mendukung token Base ${baseSymbol}.`] : []),
+          ...(!quotePolicySupported ? [`Ammora Registry belum mendukung token Quote ${quoteSymbol}.`] : []),
+        ],
         baseSymbol,
         quoteSymbol,
         baseDecimals,
         quoteDecimals,
+        basePolicySupported,
+        quotePolicySupported,
+        initialBinId,
       });
     } catch (error) {
       setMarketError(error instanceof Error ? error.message : 'Market discovery gagal dibaca.');
@@ -323,10 +358,130 @@ export default function App() {
     }
   }
 
+  async function approveReadyRegistry() {
+    setMarketError('');
+    setReadyRegistrationTx('');
+    if (!account || !isTestnet || !getWalletProvider()) { setMarketError('Hubungkan wallet pada GIWA Sepolia sebelum approval Registry.'); return; }
+    if (!/^[1-9]\d*$/.test(readyProbeAmountRaw.trim())) { setMarketError('Probe READY harus bilangan raw positif.'); return; }
+    setReadyRegistrationLoading('approve');
+    try {
+      const token = getAddress(READY_TOKEN_ADDRESS);
+      const caller = getAddress(account);
+      const amount = BigInt(readyProbeAmountRaw.trim());
+      const [supported, ownerConfigured, currentPolicy] = await Promise.all([
+        giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: ammoraRegistryAbi, functionName: 'isPoolTokenSupported', args: [token] }),
+        giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: readyRegistrationAbi, functionName: 'ownerPolicyConfigured', args: [token] }),
+        giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: readyRegistrationAbi, functionName: 'policy', args: [token] }),
+      ]);
+      if (supported) { setNotice('READY sudah didukung Registry. Approval tambahan tidak diperlukan.'); return; }
+      if (ownerConfigured || Number(currentPolicy[0]) !== 0) throw new Error('READY memiliki policy khusus; approval registrasi standar diblokir.');
+      const balance = await giwaPublicClient.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [caller] });
+      if (balance < amount) throw new Error('Saldo READY tidak cukup untuk jumlah probe yang dipilih.');
+      const allowance = await giwaPublicClient.readContract({ address: token, abi: erc20Abi, functionName: 'allowance', args: [caller, ammoraRegistryAddress] });
+      if (allowance >= amount) { setNotice('Allowance READY ke Ammora Registry sudah mencukupi. Lanjutkan Register READY.'); return; }
+      const plans = await planERC20Approvals(giwaPublicClient, caller, [{ token, spender: ammoraRegistryAddress, amount }]);
+      const transactions = plans.flatMap(plan => plan.transactions);
+      if (transactions.length === 0) { setNotice('Approval tidak diperlukan; allowance READY sudah mencukupi.'); return; }
+      if (transactions.length !== 1) throw new Error('SDK meminta lebih dari satu approval. Periksa/reset allowance secara terpisah; tidak ada transaksi dikirim.');
+      const tx = transactions[0]!;
+      const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(getWalletProvider()! as never) });
+      const [activeChain, activeAccounts] = await Promise.all([
+        getWalletProvider()!.request({ method: 'eth_chainId' }) as Promise<string>,
+        getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>,
+      ]);
+      if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID || activeAccounts[0]?.toLowerCase() !== caller.toLowerCase()) throw new Error('Wallet account atau jaringan berubah. Sambungkan kembali sebelum approval.');
+      await giwaPublicClient.call({ account: caller, to: tx.to, data: tx.data, value: tx.value ?? 0n });
+      const hash = await wallet.sendTransaction({ account: caller, chain: giwaPublicClient.chain, to: tx.to, data: tx.data, value: tx.value ?? 0n });
+      setReadyRegistrationTx(hash);
+      const receipt = await giwaPublicClient.waitForTransactionReceipt({ hash });
+      if (receipt.status !== 'success') throw new Error('Approval READY gagal. Registrasi belum dijalankan.');
+      const confirmedAllowance = await giwaPublicClient.readContract({ address: token, abi: erc20Abi, functionName: 'allowance', args: [caller, ammoraRegistryAddress] });
+      if (confirmedAllowance < amount) throw new Error('Receipt approval berhasil tetapi allowance Registry belum mencukupi. Jangan lanjutkan registrasi.');
+      setNotice('Approval READY ke Ammora Registry berhasil. Registrasi masih menunggu tindakan terpisah.');
+    } catch (error) {
+      setMarketError(error instanceof Error ? error.message : 'Approval READY dibatalkan atau gagal.');
+    } finally {
+      setReadyRegistrationLoading('idle');
+    }
+  }
+
+  async function registerReadyToken() {
+    setMarketError('');
+    setReadyRegistrationTx('');
+    if (!account || !isTestnet || !getWalletProvider()) { setMarketError('Hubungkan wallet pada GIWA Sepolia sebelum registrasi READY.'); return; }
+    if (!/^[1-9]\d*$/.test(readyProbeAmountRaw.trim())) { setMarketError('Probe READY harus bilangan raw positif.'); return; }
+    setReadyRegistrationLoading('register');
+    try {
+      const token = getAddress(READY_TOKEN_ADDRESS);
+      const caller = getAddress(account);
+      const amount = BigInt(readyProbeAmountRaw.trim());
+      const [supported, ownerConfigured, currentPolicy] = await Promise.all([
+        giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: ammoraRegistryAbi, functionName: 'isPoolTokenSupported', args: [token] }),
+        giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: readyRegistrationAbi, functionName: 'ownerPolicyConfigured', args: [token] }),
+        giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: readyRegistrationAbi, functionName: 'policy', args: [token] }),
+      ]);
+      if (supported) { setNotice('READY sudah didukung Registry. Tidak perlu registrasi ulang.'); return; }
+      if (ownerConfigured || Number(currentPolicy[0]) !== 0) throw new Error('READY sudah memiliki klasifikasi/policy khusus. Registrasi standar diblokir agar policy tidak tertimpa.');
+      const balance = await giwaPublicClient.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [caller] });
+      if (balance < amount) throw new Error('Saldo READY tidak cukup untuk jumlah probe yang dipilih.');
+      const allowance = await giwaPublicClient.readContract({ address: token, abi: erc20Abi, functionName: 'allowance', args: [caller, ammoraRegistryAddress] });
+      if (allowance < amount) throw new Error('Approval READY ke Registry belum mencukupi. Jalankan Approve READY terlebih dahulu.');
+      const transaction = { to: ammoraRegistryAddress, ...buildRegisterStandardToken(token, amount), value: 0n };
+      const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(getWalletProvider()! as never) });
+      const [activeChain, activeAccounts] = await Promise.all([
+        getWalletProvider()!.request({ method: 'eth_chainId' }) as Promise<string>,
+        getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>,
+      ]);
+      if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID || activeAccounts[0]?.toLowerCase() !== caller.toLowerCase()) throw new Error('Wallet account atau jaringan berubah. Sambungkan kembali sebelum registrasi.');
+      await giwaPublicClient.call({ account: caller, to: transaction.to, data: transaction.data, value: transaction.value });
+      const hash = await wallet.sendTransaction({ account: caller, chain: giwaPublicClient.chain, to: transaction.to, data: transaction.data, value: transaction.value });
+      setReadyRegistrationTx(hash);
+      const receipt = await giwaPublicClient.waitForTransactionReceipt({ hash });
+      if (receipt.status !== 'success' || receipt.logs.some(log => log.removed)) throw new Error('Receipt registrasi READY gagal atau tidak valid. Periksa transaksi; jangan kirim ulang.');
+      const canonicalBlock = await giwaPublicClient.getBlock({ blockNumber: receipt.blockNumber });
+      if (canonicalBlock.hash !== receipt.blockHash) throw new Error('Blok registrasi tidak kanonis. Jangan kirim ulang sebelum rekonsiliasi.');
+      const events = parseEventLogs({ abi: readyRegistrationAbi, eventName: 'StandardTokenRegistered', logs: receipt.logs }).filter(log => log.address.toLowerCase() === ammoraRegistryAddress.toLowerCase());
+      if (events.length !== 1 || events[0]!.args.token.toLowerCase() !== token.toLowerCase()
+        || events[0]!.args.prover.toLowerCase() !== caller.toLowerCase() || events[0]!.args.probeAmount !== amount) {
+        throw new Error('Receipt tidak memiliki event StandardTokenRegistered yang cocok. Jangan kirim ulang.');
+      }
+      const transfers = parseEventLogs({ abi: erc20Abi, eventName: 'Transfer', logs: receipt.logs }).filter(log => log.address.toLowerCase() === token.toLowerCase());
+      if (transfers.length !== 2
+        || transfers.filter(log => log.args.from.toLowerCase() === caller.toLowerCase() && log.args.to.toLowerCase() === ammoraRegistryAddress.toLowerCase() && log.args.value === amount).length !== 1
+        || transfers.filter(log => log.args.from.toLowerCase() === ammoraRegistryAddress.toLowerCase() && log.args.to.toLowerCase() === caller.toLowerCase() && log.args.value === amount).length !== 1) {
+        throw new Error('Jalur transfer probe READY tidak cocok. Registrasi belum terverifikasi.');
+      }
+      const [callerBefore, callerAfter, registryBefore, registryAfter, policy] = await Promise.all([
+        giwaPublicClient.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [caller], blockNumber: receipt.blockNumber - 1n }),
+        giwaPublicClient.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [caller], blockNumber: receipt.blockNumber }),
+        giwaPublicClient.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [ammoraRegistryAddress], blockNumber: receipt.blockNumber - 1n }),
+        giwaPublicClient.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [ammoraRegistryAddress], blockNumber: receipt.blockNumber }),
+        giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: readyRegistrationAbi, functionName: 'policy', args: [token], blockNumber: receipt.blockNumber }),
+      ]);
+      if (callerBefore !== callerAfter || registryBefore !== registryAfter
+        || Number(policy[0]) !== 1 || !policy[1] || !policy[2] || !policy[3]) {
+        throw new Error('Registrasi terjadi tetapi exact round-trip atau policy Standard belum lolos verifikasi.');
+      }
+      setNotice('READY berhasil terdaftar dan diverifikasi sebagai exact-transfer token. Jalankan Find market lagi untuk memeriksa pasangan WETH/READY.');
+      setMarketResult(null);
+      setPoolResult(null);
+    } catch (error) {
+      setMarketError(error instanceof Error ? error.message : 'Registrasi READY dibatalkan atau gagal.');
+    } finally {
+      setReadyRegistrationLoading('idle');
+    }
+  }
+
   async function createAlmmPool() {
     setMarketError('');
     setCreatedPoolTx('');
     if (!account || !isTestnet || !getWalletProvider()) { setMarketError('Hubungkan wallet pada GIWA Sepolia sebelum membuat pool.'); return; }
+    const pairTokens = [marketBase.toLowerCase(), marketQuote.toLowerCase()];
+    const inactiveTokens = pairTokens.filter(address => !TOKEN_REGISTRY.some(token => token.enabled && token.address?.toLowerCase() === address));
+    if (inactiveTokens.length > 0) {
+      setMarketError('Pembuatan pool diblokir: setidaknya satu token masih berstatus planned/disabled di registry READY SWAP. Jalankan Find market untuk diagnosis read-only; aktifkan token hanya setelah policy Ammora diverifikasi.');
+      return;
+    }
     if (!marketResult || marketResult.route !== 'no-existing-pool' || marketResult.issues.length > 0) { setMarketError('Jalankan Find market dan pastikan preflight factory tidak melaporkan masalah.'); return; }
     setCreatePoolLoading(true);
     try {
@@ -335,11 +490,20 @@ export default function App() {
       const baseToken = getAddress(marketBase);
       const quoteToken = getAddress(marketQuote);
       if (BigInt(baseToken) >= BigInt(quoteToken)) throw new Error('Urutan token ALMM tidak kanonis. Base harus memiliki alamat lebih kecil daripada Quote.');
+      await requireAmmoraTokenPolicy(baseToken, quoteToken);
       const [baseCode, quoteCode] = await Promise.all([giwaPublicClient.getBytecode({ address: baseToken }), giwaPublicClient.getBytecode({ address: quoteToken })]);
       if (!baseCode || baseCode === '0x' || !quoteCode || quoteCode === '0x') throw new Error('Bytecode token tidak ditemukan. Pembuatan pool dibatalkan.');
+      if (!/^(0|[1-9]\d*)(\.\d{1,18})?$/.test(marketInitialPrice) || Number(marketInitialPrice) <= 0) throw new Error('Masukkan harga awal yang valid: jumlah token Quote untuk 1 token Base. Gunakan referensi harga independen.');
+      const [baseDecimals, quoteDecimals] = await Promise.all([
+        giwaPublicClient.readContract({ address: baseToken, abi: erc20Abi, functionName: 'decimals' }),
+        giwaPublicClient.readContract({ address: quoteToken, abi: erc20Abi, functionName: 'decimals' }),
+      ]);
+      const priceX128 = parseUnits(marketInitialPrice, 18) * 2n ** 128n * 10n ** BigInt(quoteDecimals) / (10n ** 18n * 10n ** BigInt(baseDecimals));
+      const activeId = getALMMBinIdFromPriceX128(priceX128, Number(marketBinStep));
+      if (marketResult.initialBinId === null || marketResult.initialBinId !== activeId) throw new Error('Harga awal/bin berubah sejak Find market. Jalankan Find market lagi dan periksa bin sebelum membuat pool.');
       const factoryAddress = ammoraDeployment.contracts.liquidityMarketMaker.factory;
       const factory = new ALMMFactoryClient(giwaPublicClient, factoryAddress, ammoraClientOptions);
-      const creation = await factory.planCreatePool({ baseToken, quoteToken, binStepBps: Number(marketBinStep), activeId: 0 });
+      const creation = await factory.planCreatePool({ baseToken, quoteToken, binStepBps: Number(marketBinStep), activeId });
       if (creation.predictedPool.toLowerCase() !== marketResult.predictedPool.toLowerCase()) throw new Error('Alamat prediksi pool berubah sejak preflight. Jalankan Find market lagi.');
       const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(getWalletProvider()! as never) });
       const walletAccount = getAddress(account);
@@ -374,6 +538,7 @@ export default function App() {
       if (!canonical) throw new Error('Pool tidak lagi terdaftar pada factory ALMM.');
       const sdk = new ALMMClient(giwaPublicClient, pool, contracts.positionManager, contracts.binLens, ammoraClientOptions);
       const state = await sdk.getPoolState();
+      await requireAmmoraTokenPolicy(state.baseToken, state.quoteToken);
       const [baseDecimals, quoteDecimals, baseSymbol, quoteSymbol] = await Promise.all([
         giwaPublicClient.readContract({ address: state.baseToken, abi: erc20Abi, functionName: 'decimals' }),
         giwaPublicClient.readContract({ address: state.quoteToken, abi: erc20Abi, functionName: 'decimals' }),
@@ -438,6 +603,7 @@ export default function App() {
       if (owner.toLowerCase() !== walletAccount.toLowerCase()) throw new Error('NFT posisi ini bukan milik wallet yang sedang terhubung.');
       const sdk = new ALMMClient(giwaPublicClient, pool, contracts.positionManager, contracts.binLens, ammoraClientOptions);
       const [state, context] = await Promise.all([sdk.getPoolState(), sdk.getPositionContext(tokenId, walletAccount)]);
+      await requireAmmoraTokenPolicy(state.baseToken, state.quoteToken);
       const binCount = Number(context.upperBinId - context.lowerBinId + 1);
       if (!Number.isInteger(binCount) || binCount < 1 || binCount > 64) throw new Error('Rentang posisi memiliki ' + binCount + ' bin. SDK membatasi penambahan maksimum 64 bin per transaksi.');
       const [baseDecimals, quoteDecimals] = await Promise.all([
@@ -542,7 +708,7 @@ export default function App() {
     setLpError('');
     setWithdrawTx('');
     if (!account || !isTestnet || !getWalletProvider()) { setLpError('Hubungkan wallet pada GIWA Sepolia terlebih dahulu.'); return; }
-    if (!/^\\d+$/.test(withdrawTokenId) || BigInt(withdrawTokenId || '0') <= 0n) { setLpError('Masukkan ID NFT posisi yang valid.'); return; }
+    if (!/^\d+$/.test(withdrawTokenId) || BigInt(withdrawTokenId || '0') <= 0n) { setLpError('Masukkan ID NFT posisi yang valid.'); return; }
     const sharePercent = Number(withdrawSharePercent);
     if (!Number.isFinite(sharePercent) || sharePercent <= 0 || sharePercent > 100) { setLpError('Persentase penarikan harus di atas 0% dan maksimal 100%.'); return; }
     setWithdrawLoading(true);
@@ -610,7 +776,7 @@ export default function App() {
       setQuoteError('Wrap ETH hanya tersedia untuk input WETH pada pasangan WETH/READY yang telah diperiksa.');
       return;
     }
-    if (!/^\\d+(\\.\\d+)?$/.test(fromAmount) || Number(fromAmount) <= 0) {
+    if (!/^\d+(\\.\d+)?$/.test(fromAmount) || Number(fromAmount) <= 0) {
       setQuoteError('Masukkan jumlah ETH yang valid untuk dibungkus.');
       return;
     }
@@ -665,7 +831,7 @@ export default function App() {
     setSwapTxHash('');
     if (!account || !isTestnet) { setQuoteError('Hubungkan wallet di GIWA Sepolia terlebih dahulu.'); return; }
     if (!poolResult || !isAddress(poolAddress)) { setQuoteError('Temukan dan periksa pool ALMM terlebih dahulu melalui tab Pools.'); return; }
-    if (!/^\\d+(\\.\\d+)?$/.test(fromAmount) || Number(fromAmount) <= 0) { setQuoteError('Masukkan jumlah token yang valid.'); return; }
+    if (!/^\d+(\\.\d+)?$/.test(fromAmount) || Number(fromAmount) <= 0) { setQuoteError('Masukkan jumlah token yang valid.'); return; }
     setSwapActionLoading(true);
     try {
       const pool = getAddress(poolAddress);
@@ -747,6 +913,7 @@ export default function App() {
       if (!canonical) throw new Error('Pool tidak lagi terdaftar pada factory.');
       const sdk = new ALMMClient(giwaPublicClient, pool, contracts.positionManager, contracts.binLens, ammoraClientOptions);
       const livePoolState = await sdk.getPoolState();
+      await requireAmmoraTokenPolicy(livePoolState.baseToken, livePoolState.quoteToken);
       const expectedInputToken = quoteDirection === 'base-to-quote' ? livePoolState.baseToken : livePoolState.quoteToken;
       const expectedOutputToken = quoteDirection === 'base-to-quote' ? livePoolState.quoteToken : livePoolState.baseToken;
       if (expectedInputToken.toLowerCase() !== swapReview.inputToken.toLowerCase()
@@ -859,6 +1026,7 @@ export default function App() {
       const isCanonicalPool = await giwaPublicClient.readContract({ address: contracts.factory, abi: almmFactoryAbi, functionName: 'isPool', args: [pool] });
       if (!isCanonicalPool) throw new Error('Pool tidak lagi terverifikasi pada ALMM Factory.');
       const sdk = new ALMMClient(giwaPublicClient, pool, contracts.positionManager, contracts.binLens, ammoraClientOptions);
+      await requireAmmoraTokenPolicy(poolResult.baseToken, poolResult.quoteToken);
       const baseForQuote = quoteDirection === 'base-to-quote';
       const inputDecimals = baseForQuote ? poolResult.baseDecimals : poolResult.quoteDecimals;
       const outputDecimals = baseForQuote ? poolResult.quoteDecimals : poolResult.baseDecimals;
@@ -927,7 +1095,7 @@ export default function App() {
         <aside className="side-column"><div className="info-card"><div className="info-icon"><Globe2 size={19}/></div><h3>Built for GIWA</h3><p>A focused trading experience for the GIWA ecosystem, starting on testnet.</p><div className="info-divider"/><div className="info-row"><span>Network</span><b>GIWA Testnet</b></div><div className="info-row"><span>Chain ID</span><b>{GIWA_TESTNET_CHAIN_ID}</b></div><div className="info-row"><span>Native gas balance</span><b>{nativeBalance}</b></div><div className="info-row"><span>Wallet status</span><b className={account ? 'good' : ''}>{account ? 'Connected' : 'Not connected'}</b></div><div className="info-row"><span>Network status</span><b className={isTestnet ? 'good' : ''}>{chainLabel}</b></div></div><div className="info-card feature-card"><div className="feature-heading"><Droplets size={18}/><span>Liquidity tools</span></div><p>Create ALMM pools, add liquidity to owned NFT positions, inspect wallet positions, and prepare withdrawals on GIWA Sepolia.</p><button className="text-button" onClick={() => setTab('Pools')}>Explore pools <ExternalLink size={14}/></button></div></aside>
       </section>}
 
-      {tab === 'Pools' && <section className="pool-page"><div className="empty-state market-discovery"><div className="empty-icon"><BarChart3 size={26}/></div><h2>Find an ALMM market.</h2><p>Target READY SWAP: READY / ETH. ALMM memerlukan aset ERC-20, jadi ETH native harus diwakili WETH. Pemeriksaan ini memvalidasi bytecode dan metadata ERC-20 serta membaca preflight factory. Jika pool belum ada, Anda dapat membuatnya; setelah itu sediakan likuiditas awal melalui posisi ALMM.</p><div className="market-fields"><label>Base token address<input value={marketBase} onChange={e => setMarketBase(e.target.value)} placeholder="GIWA WETH address (Base)"/></label><label>Quote token address<input value={marketQuote} onChange={e => setMarketQuote(e.target.value)} placeholder="READY token address (Quote)"/></label><label>Bin step (bps)<input value={marketBinStep} onChange={e => setMarketBinStep(e.target.value)} inputMode="numeric"/></label></div><button className="primary-button market-button" onClick={discoverMarket} disabled={marketLoading}>{marketLoading ? 'Searching factory…' : 'Find market'}</button>{marketError && <p className="pool-error" role="alert">{marketError}</p>}{marketResult && <div className="market-result"><div><span>Verified ERC-20 pair</span><b>{marketResult.baseSymbol} ({marketResult.baseDecimals}) / {marketResult.quoteSymbol} ({marketResult.quoteDecimals})</b></div><div><span>Discovery result</span><b>{marketResult.route === 'existing-pool' ? 'Existing pool found' : 'No existing pool for this key'}</b></div><div><span>Existing pool</span><b>{marketResult.existingPool}</b></div><div><span>Predicted address (not deployed)</span><b>{marketResult.predictedPool}</b></div><div><span>Factory preflight issues</span><b>{marketResult.issues.length ? marketResult.issues.join(', ') : 'None reported'}</b></div>{marketResult.route === 'existing-pool' ? <p>Alamat pool sudah dimasukkan ke pemeriksa di bawah. Tekan Inspect pool untuk membaca state dan membuka quote.</p> : <><p>Preflight tidak menemukan pool untuk pasangan dan bin step ini. Jika wallet terhubung ke GIWA Sepolia dan tidak ada masalah policy, Anda dapat membuat pool melalui Ammora SDK.</p><button className="primary-button" onClick={createAlmmPool} disabled={createPoolLoading || !account || !isTestnet || marketResult.issues.length > 0}>{createPoolLoading ? 'Menunggu wallet / konfirmasi…' : 'Create pool with Ammora SDK'}</button>{!account && <p>Hubungkan wallet terlebih dahulu. Transaksi hanya dikirim setelah Anda menyetujuinya di wallet.</p>}{account && !isTestnet && <p>Ganti jaringan wallet ke GIWA Sepolia untuk mengaktifkan pembuatan pool.</p>}</>}{createdPoolTx && <p>Transaction: <a href={'https://sepolia-explorer.giwa.io/tx/' + createdPoolTx} target="_blank" rel="noreferrer">{createdPoolTx}</a></p>}{marketResult.route === 'existing-pool' && isAddress(poolAddress) && <div className="position-create"><h3>Provide initial liquidity</h3><p>Open a new balanced ALMM position across bins around the current active price. Token approvals and position creation are separate wallet confirmations.</p><div className="market-fields"><label>Base amount ({marketResult.baseSymbol})<input value={positionBaseAmount} onChange={e => setPositionBaseAmount(e.target.value)} inputMode="decimal" placeholder="0.0"/></label><label>Quote amount ({marketResult.quoteSymbol})<input value={positionQuoteAmount} onChange={e => setPositionQuoteAmount(e.target.value)} inputMode="decimal" placeholder="0.0"/></label><label>Range width (bins each side)<input value={positionWidth} onChange={e => setPositionWidth(e.target.value)} inputMode="numeric"/></label></div><button className="primary-button market-button" onClick={createAlmmPosition} disabled={createPositionLoading || !account || !isTestnet}>{createPositionLoading ? 'Preparing / confirming position…' : 'Create liquidity position'}</button>{createdPosition && <p>Position NFT #{createdPosition.tokenId} · <a href={'https://sepolia-explorer.giwa.io/tx/' + createdPosition.tx} target="_blank" rel="noreferrer">View transaction</a></p>}<div className="position-topup"><h3>Add liquidity to an existing position</h3><p>Only the connected wallet that owns the position NFT can add liquidity. The existing bin range is read from chain.</p><div className="market-fields"><label>Position NFT ID<input value={topUpTokenId} onChange={e => setTopUpTokenId(e.target.value)} inputMode="numeric" placeholder="e.g. 1"/></label><label>Additional Base ({marketResult.baseSymbol})<input value={topUpBaseAmount} onChange={e => setTopUpBaseAmount(e.target.value)} inputMode="decimal" placeholder="0.0"/></label><label>Additional Quote ({marketResult.quoteSymbol})<input value={topUpQuoteAmount} onChange={e => setTopUpQuoteAmount(e.target.value)} inputMode="decimal" placeholder="0.0"/></label></div><button className="primary-button market-button" onClick={addLiquidityToPosition} disabled={topUpLoading || !account || !isTestnet}>{topUpLoading ? 'Preparing / confirming top-up…' : 'Add liquidity to NFT'}</button>{topUpTx && <p>Liquidity added · <a href={'https://sepolia-explorer.giwa.io/tx/' + topUpTx} target="_blank" rel="noreferrer">View transaction</a></p>}</div></div>}</div>}<div className="pool-readonly-note"><LockKeyhole size={13}/> ETH native tidak dimasukkan langsung ke ALMM. WETH GIWA: {GIWA_WETH_ADDRESS}. READY: {READY_TOKEN_ADDRESS}. Token registry: {TOKEN_REGISTRY.filter(token => token.enabled).map(token => token.symbol).join(', ')}. Pair ini masih perlu lolos pemeriksaan runtime, policy token, dan ketersediaan pool.</div></div><div className="empty-state pool-inspector"><div className="empty-icon"><Droplets size={26}/></div><h2>Inspect an ALMM pool.</h2><p>Masukkan alamat pool GIWA Testnet untuk membaca pasangan token dan kondisi bin secara read-only melalui Ammora SDK.</p><div className="pool-input-row"><input value={poolAddress} onChange={e => setPoolAddress(e.target.value)} placeholder="0x… alamat ALMM pool" aria-label="ALMM pool contract address"/><button className="primary-button" onClick={inspectPool} disabled={poolLoading}>{poolLoading ? 'Memeriksa…' : 'Inspect pool'}</button></div>{poolError && <p className="pool-error" role="alert">{poolError}</p>}{poolResult && <><div className="pool-result"><div><span>Token pair</span><b>{poolResult.pair}</b></div><div><span>Bin step</span><b>{poolResult.binStep} bps</b></div><div><span>Active bin</span><b>{poolResult.activeBin}</b></div><div><span>Current fee</span><b>{poolResult.fee}</b></div><div><span>Pool status</span><b>{poolResult.status}</b></div></div><div className="quote-panel"><h3>Read-only swap quote</h3><p>Simulasi harga dari pool yang sudah diperiksa. Tidak ada approval atau transaksi.</p><div className="quote-direction"><button className={quoteDirection === 'quote-to-base' ? 'selected' : ''} onClick={() => {setQuoteDirection('quote-to-base');setQuoteResult(null)}}>{poolResult.quoteSymbol} → {poolResult.baseSymbol}</button><button className={quoteDirection === 'base-to-quote' ? 'selected' : ''} onClick={() => {setQuoteDirection('base-to-quote');setQuoteResult(null)}}>{poolResult.baseSymbol} → {poolResult.quoteSymbol}</button></div><label className="quote-label" htmlFor="quote-amount">Input amount ({quoteDirection === 'base-to-quote' ? poolResult.baseSymbol : poolResult.quoteSymbol})</label><input id="quote-amount" className="quote-amount" value={quoteAmount} onChange={e => setQuoteAmount(e.target.value)} placeholder="0.0" inputMode="decimal"/><button className="primary-button quote-button" onClick={getSwapQuote} disabled={quoteLoading}>{quoteLoading ? 'Calculating quote…' : 'Get quote'}</button>{quoteError && <p className="pool-error" role="alert">{quoteError}</p>}{quoteResult && <div className="quote-result"><div><span>Input used</span><b>{quoteResult.input}</b></div><div><span>Estimated output</span><b>{quoteResult.output}</b></div><div><span>Minimum output</span><b>{quoteResult.minimum}</b></div><div><span>Unfilled input</span><b>{quoteResult.unfilled}</b></div><div><span>Pool fee / slippage</span><b>{quoteResult.fee}</b></div></div>}{quoteResult?.partial && <p className="pool-error">Pool tidak dapat mengisi seluruh input pada rentang likuiditas saat ini. Quote ini tidak boleh dieksekusi sebagai swap penuh.</p>}</div></>}<div className="pool-readonly-note"><LockKeyhole size={13}/> Pemeriksaan hanya membaca data kontrak. Tidak ada approval atau transaksi.</div></div><div className="pool-boundary"><b>Belum ada pool otomatis yang dipilih.</b><p>Keanggotaan pool pada factory ALMM deployment terpilih diperiksa sebelum membaca state. Pemeriksaan ini tetap tidak menjamin likuiditas tersedia dan tidak mengaktifkan swap atau pengelolaan LP.</p></div></section>}
+      {tab === 'Pools' && <section className="pool-page"><div className="empty-state market-discovery"><div className="empty-icon"><BarChart3 size={26}/></div><h2>Find an ALMM market.</h2><p>Kelola dua pasangan target READY SWAP: WETH / READY sebagai market utama dan WETH / TAMM untuk diagnosis policy. ALMM memerlukan aset ERC-20, jadi ETH native harus diwakili WETH. Find market membaca bytecode, metadata, dan preflight factory. TAMM tetap read-only sampai implementasi EIP-1167 diverifikasi secara independen dan Registry Ammora mendukungnya.</p><div className="market-preset-row"><button type="button" className="secondary-button" onClick={() => {setMarketBase(GIWA_WETH_ADDRESS);setMarketQuote(READY_TOKEN_ADDRESS);setMarketInitialPrice('');setMarketResult(null);setMarketError('');setPoolResult(null);setSwapReview(null);}}>WETH / READY · Primary</button><button type="button" className="secondary-button" onClick={() => {setMarketBase('0x10B3Cc2fc981277Ada576891CF649D0ABA768B06');setMarketQuote(GIWA_WETH_ADDRESS);setMarketInitialPrice('');setMarketResult(null);setMarketError('');setPoolResult(null);setSwapReview(null);}}>WETH / TAMM · Policy test</button></div><div className="pool-readonly-note">READY belum didukung Registry pada pemeriksaan terakhir. Source READY ditandai verified oleh explorer (bukan audit keamanan); proses resmi berikutnya adalah approval kecil lalu registrasi exact-transfer. Kedua transaksi memerlukan konfirmasi terpisah di wallet OKX. Probe default 1 raw unit (0,000000000000000001 READY).</div><div className="market-fields"><label>READY probe amount (raw, 18 decimals)<input value={readyProbeAmountRaw} onChange={e => setReadyProbeAmountRaw(e.target.value)} inputMode="numeric"/></label></div><div className="market-preset-row"><button type="button" className="secondary-button" onClick={approveReadyRegistry} disabled={!account || !isTestnet || readyRegistrationLoading !== 'idle'}>{readyRegistrationLoading === 'approve' ? 'Waiting for approval…' : 'Approve READY to Registry'}</button><button type="button" className="secondary-button" onClick={registerReadyToken} disabled={!account || !isTestnet || readyRegistrationLoading !== 'idle'}>{readyRegistrationLoading === 'register' ? 'Registering READY…' : 'Register READY'}</button></div>{readyRegistrationTx && <p>Registration/approval transaction: <a href={'https://sepolia-explorer.giwa.io/tx/' + readyRegistrationTx} target="_blank" rel="noreferrer">{readyRegistrationTx}</a></p>}<div className="market-fields"><label>Base token address<input value={marketBase} onChange={e => {setMarketBase(e.target.value);setMarketInitialPrice('');setMarketResult(null);}} placeholder="GIWA WETH address (Base)"/></label><label>Quote token address<input value={marketQuote} onChange={e => {setMarketQuote(e.target.value);setMarketInitialPrice('');setMarketResult(null);}} placeholder="READY token address (Quote)"/></label><label>Bin step (bps)<input value={marketBinStep} onChange={e => {setMarketBinStep(e.target.value);setMarketResult(null);}} inputMode="numeric"/></label><label>Initial price (Quote per 1 Base)<input value={marketInitialPrice} onChange={e => {setMarketInitialPrice(e.target.value);setMarketResult(null);}} inputMode="decimal" placeholder="Use independent price reference"/></label></div><button className="primary-button market-button" onClick={discoverMarket} disabled={marketLoading}>{marketLoading ? 'Searching factory…' : 'Find market'}</button>{marketError && <p className="pool-error" role="alert">{marketError}</p>}{marketResult && <div className="market-result"><div><span>Verified ERC-20 pair</span><b>{marketResult.baseSymbol} ({marketResult.baseDecimals}) / {marketResult.quoteSymbol} ({marketResult.quoteDecimals})</b></div><div><span>Discovery result</span><b>{marketResult.route === 'existing-pool' ? 'Existing pool found' : 'No existing pool for this key'}</b></div><div><span>Existing pool</span><b>{marketResult.existingPool}</b></div><div><span>Predicted address (not deployed)</span><b>{marketResult.predictedPool}</b></div><div><span>Proposed initial active bin</span><b>{marketResult.initialBinId === null ? 'Set price and run Find market' : marketResult.initialBinId}</b></div><div><span>Ammora Registry — Base</span><b>{marketResult.basePolicySupported ? 'SUPPORTED' : 'NOT SUPPORTED'}</b></div><div><span>Ammora Registry — Quote</span><b>{marketResult.quotePolicySupported ? 'SUPPORTED' : 'NOT SUPPORTED'}</b></div><div><span>Factory / Registry issues</span><b>{marketResult.issues.length ? marketResult.issues.join(', ') : 'None reported'}</b></div>{marketResult.route === 'existing-pool' ? <p>Alamat pool sudah dimasukkan ke pemeriksa di bawah. Tekan Inspect pool untuk membaca state dan membuka quote.</p> : <><p>Preflight tidak menemukan pool untuk pasangan dan bin step ini. Isi harga awal Quote per 1 Base, jalankan Find market lagi, lalu periksa active bin dan policy sebelum membuat pool.</p><button className="primary-button" onClick={createAlmmPool} disabled={createPoolLoading || !account || !isTestnet || marketResult.issues.length > 0 || marketResult.initialBinId === null}>{createPoolLoading ? 'Menunggu wallet / konfirmasi…' : 'Create pool with Ammora SDK'}</button>{!account && <p>Hubungkan wallet terlebih dahulu. Transaksi hanya dikirim setelah Anda menyetujuinya di wallet.</p>}{account && !isTestnet && <p>Ganti jaringan wallet ke GIWA Sepolia untuk mengaktifkan pembuatan pool.</p>}</>}{createdPoolTx && <p>Transaction: <a href={'https://sepolia-explorer.giwa.io/tx/' + createdPoolTx} target="_blank" rel="noreferrer">{createdPoolTx}</a></p>}{marketResult.route === 'existing-pool' && isAddress(poolAddress) && <div className="position-create"><h3>Provide initial liquidity</h3><p>Open a new balanced ALMM position across bins around the current active price. Token approvals and position creation are separate wallet confirmations.</p><div className="market-fields"><label>Base amount ({marketResult.baseSymbol})<input value={positionBaseAmount} onChange={e => setPositionBaseAmount(e.target.value)} inputMode="decimal" placeholder="0.0"/></label><label>Quote amount ({marketResult.quoteSymbol})<input value={positionQuoteAmount} onChange={e => setPositionQuoteAmount(e.target.value)} inputMode="decimal" placeholder="0.0"/></label><label>Range width (bins each side)<input value={positionWidth} onChange={e => setPositionWidth(e.target.value)} inputMode="numeric"/></label></div><button className="primary-button market-button" onClick={createAlmmPosition} disabled={createPositionLoading || !account || !isTestnet}>{createPositionLoading ? 'Preparing / confirming position…' : 'Create liquidity position'}</button>{createdPosition && <p>Position NFT #{createdPosition.tokenId} · <a href={'https://sepolia-explorer.giwa.io/tx/' + createdPosition.tx} target="_blank" rel="noreferrer">View transaction</a></p>}<div className="position-topup"><h3>Add liquidity to an existing position</h3><p>Only the connected wallet that owns the position NFT can add liquidity. The existing bin range is read from chain.</p><div className="market-fields"><label>Position NFT ID<input value={topUpTokenId} onChange={e => setTopUpTokenId(e.target.value)} inputMode="numeric" placeholder="e.g. 1"/></label><label>Additional Base ({marketResult.baseSymbol})<input value={topUpBaseAmount} onChange={e => setTopUpBaseAmount(e.target.value)} inputMode="decimal" placeholder="0.0"/></label><label>Additional Quote ({marketResult.quoteSymbol})<input value={topUpQuoteAmount} onChange={e => setTopUpQuoteAmount(e.target.value)} inputMode="decimal" placeholder="0.0"/></label></div><button className="primary-button market-button" onClick={addLiquidityToPosition} disabled={topUpLoading || !account || !isTestnet}>{topUpLoading ? 'Preparing / confirming top-up…' : 'Add liquidity to NFT'}</button>{topUpTx && <p>Liquidity added · <a href={'https://sepolia-explorer.giwa.io/tx/' + topUpTx} target="_blank" rel="noreferrer">View transaction</a></p>}</div></div>}</div>}<div className="pool-readonly-note"><LockKeyhole size={13}/> ETH native tidak dimasukkan langsung ke ALMM. WETH GIWA: {GIWA_WETH_ADDRESS}. READY: {READY_TOKEN_ADDRESS}. Token registry: {TOKEN_REGISTRY.filter(token => token.enabled).map(token => token.symbol).join(', ')}. Pair ini masih perlu lolos pemeriksaan runtime, policy token, dan ketersediaan pool.</div></div><div className="empty-state pool-inspector"><div className="empty-icon"><Droplets size={26}/></div><h2>Inspect an ALMM pool.</h2><p>Masukkan alamat pool GIWA Testnet untuk membaca pasangan token dan kondisi bin secara read-only melalui Ammora SDK.</p><div className="pool-input-row"><input value={poolAddress} onChange={e => setPoolAddress(e.target.value)} placeholder="0x… alamat ALMM pool" aria-label="ALMM pool contract address"/><button className="primary-button" onClick={inspectPool} disabled={poolLoading}>{poolLoading ? 'Memeriksa…' : 'Inspect pool'}</button></div>{poolError && <p className="pool-error" role="alert">{poolError}</p>}{poolResult && <><div className="pool-result"><div><span>Token pair</span><b>{poolResult.pair}</b></div><div><span>Bin step</span><b>{poolResult.binStep} bps</b></div><div><span>Active bin</span><b>{poolResult.activeBin}</b></div><div><span>Current fee</span><b>{poolResult.fee}</b></div><div><span>Pool status</span><b>{poolResult.status}</b></div></div><div className="quote-panel"><h3>Read-only swap quote</h3><p>Simulasi harga dari pool yang sudah diperiksa. Tidak ada approval atau transaksi.</p><div className="quote-direction"><button className={quoteDirection === 'quote-to-base' ? 'selected' : ''} onClick={() => {setQuoteDirection('quote-to-base');setQuoteResult(null)}}>{poolResult.quoteSymbol} → {poolResult.baseSymbol}</button><button className={quoteDirection === 'base-to-quote' ? 'selected' : ''} onClick={() => {setQuoteDirection('base-to-quote');setQuoteResult(null)}}>{poolResult.baseSymbol} → {poolResult.quoteSymbol}</button></div><label className="quote-label" htmlFor="quote-amount">Input amount ({quoteDirection === 'base-to-quote' ? poolResult.baseSymbol : poolResult.quoteSymbol})</label><input id="quote-amount" className="quote-amount" value={quoteAmount} onChange={e => setQuoteAmount(e.target.value)} placeholder="0.0" inputMode="decimal"/><button className="primary-button quote-button" onClick={getSwapQuote} disabled={quoteLoading}>{quoteLoading ? 'Calculating quote…' : 'Get quote'}</button>{quoteError && <p className="pool-error" role="alert">{quoteError}</p>}{quoteResult && <div className="quote-result"><div><span>Input used</span><b>{quoteResult.input}</b></div><div><span>Estimated output</span><b>{quoteResult.output}</b></div><div><span>Minimum output</span><b>{quoteResult.minimum}</b></div><div><span>Unfilled input</span><b>{quoteResult.unfilled}</b></div><div><span>Pool fee / slippage</span><b>{quoteResult.fee}</b></div></div>}{quoteResult?.partial && <p className="pool-error">Pool tidak dapat mengisi seluruh input pada rentang likuiditas saat ini. Quote ini tidak boleh dieksekusi sebagai swap penuh.</p>}</div></>}<div className="pool-readonly-note"><LockKeyhole size={13}/> Pemeriksaan hanya membaca data kontrak. Tidak ada approval atau transaksi.</div></div><div className="pool-boundary"><b>Belum ada pool otomatis yang dipilih.</b><p>Keanggotaan pool pada factory ALMM deployment terpilih diperiksa sebelum membaca state. Pemeriksaan ini tetap tidak menjamin likuiditas tersedia dan tidak mengaktifkan swap atau pengelolaan LP.</p></div></section>}
       {tab === 'Markets' && <section className="empty-state"><div className="empty-icon"><BarChart3 size={26}/></div><h2>Find your next market.</h2><p>Token pairs, prices, volume, and charts will be shown when a reliable GIWA Testnet market data source is connected.</p></section>}
       {tab === 'Portfolio' && <section className="pool-page"><div className="empty-state market-discovery"><div className="empty-icon"><LayoutGrid size={26}/></div><h2>Your liquidity positions.</h2><p>Portfolio membaca NFT ALMM dari riwayat ERC-721 Transfer pada GIWA Sepolia, lalu memverifikasi ownerOf dan detail posisi langsung dari chain. Riwayat dibaca per blok agar sesuai batas RPC.</p><button className="primary-button market-button" onClick={loadOwnedAlmmPositions} disabled={lpLoading || !account || !isTestnet}>{lpLoading ? 'Scanning wallet positions…' : 'Refresh LP positions'}</button>{!account && <button className="secondary-button" onClick={connectWallet}>Connect wallet</button>}{account && !isTestnet && <p className="pool-error">Ganti jaringan wallet ke GIWA Sepolia untuk melihat posisi.</p>}{lpError && <p className="pool-error" role="alert">{lpError}</p>}{lpPositions.length > 0 && <div className="market-result">{lpPositions.map(position => <div key={position.tokenId}><span>ALMM Position NFT #{position.tokenId}</span><b>{position.pair} · {position.binStep} bps · bins {position.lowerBinId}–{position.upperBinId}</b><small>{shortAddress(position.pool)}</small></div>)}</div>}{account && isTestnet && lpPositions.length === 0 && !lpLoading && <p>Tekan Refresh LP positions untuk memindai NFT milik wallet.</p>}</div><div className="empty-state market-discovery"><h2>Withdraw liquidity.</h2><p>Penarikan memakai rencana resmi Ammora SDK 0.3.9. Masukkan NFT yang muncul pada daftar di atas. Wallet akan meminta konfirmasi transaksi.</p><div className="market-fields"><label>Position NFT ID<input value={withdrawTokenId} onChange={e => setWithdrawTokenId(e.target.value)} inputMode="numeric" placeholder="e.g. 1"/></label><label>Withdraw share (%)<input value={withdrawSharePercent} onChange={e => setWithdrawSharePercent(e.target.value)} inputMode="decimal" placeholder="100"/></label></div><button className="primary-button market-button" onClick={withdrawAlmmLiquidity} disabled={withdrawLoading || !account || !isTestnet}>{withdrawLoading ? 'Preparing / confirming withdrawal…' : 'Withdraw liquidity'}</button>{withdrawTx && <p>Withdrawal transaction: <a href={'https://sepolia-explorer.giwa.io/tx/' + withdrawTx} target="_blank" rel="noreferrer">{withdrawTx}</a></p>}{lpError && <p className="pool-error" role="alert">{lpError}</p>}</div></section>}
 
