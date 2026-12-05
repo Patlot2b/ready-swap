@@ -655,7 +655,7 @@ export default function App() {
       const manager = ammoraDeployment.contracts.liquidityMarketMaker.positionManager;
       const head = await giwaPublicClient.getBlockNumber({ cacheTime: 0 });
       const received = new Set<bigint>();
-      const chunkSize = 50_000n;
+      const chunkSize = 9_000n; // Keep eth_getLogs ranges safely below GIWA RPC's 10,000-block limit.
       for (let fromBlock = ammoraDeployment.startBlock; fromBlock <= head; fromBlock += chunkSize) {
         const toBlock = fromBlock + chunkSize - 1n > head ? head : fromBlock + chunkSize - 1n;
         const logs = await giwaPublicClient.getContractEvents({
