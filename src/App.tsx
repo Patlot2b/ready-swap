@@ -327,7 +327,7 @@ export default function App() {
       }
       const factoryAddress = ammoraDeployment.contracts.liquidityMarketMaker.factory;
       const factory = new ALMMFactoryClient(giwaPublicClient, factoryAddress, ammoraClientOptions);
-      const preflight = await factory.getPoolCreationPreflight({ baseToken, quoteToken, binStepBps, activeId: 0 });
+      const preflight = await factory.getPoolCreationPreflight({ baseToken, quoteToken, binStepBps, activeId: initialBinId ?? 0 });
       const existing = preflight.existingPool.toLowerCase() !== zeroAddress.toLowerCase();
       if (existing) {
         const canonical = await giwaPublicClient.readContract({ address: factoryAddress, abi: almmFactoryAbi, functionName: 'isPool', args: [preflight.existingPool] });
