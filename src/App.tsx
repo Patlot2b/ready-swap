@@ -210,6 +210,14 @@ export default function App() {
   ];
 
   async function refreshWallet() {
+    try {
+      if (window.sessionStorage.getItem('ready-swap-wallet-disconnected') === '1') {
+        setAccount('');
+        setChainId(null);
+        setNativeBalance('—');
+        return;
+      }
+    } catch { /* Continue with wallet state if session storage is unavailable. */ }
     const provider = getWalletProvider();
     if (!provider) { setAccount(''); setChainId(null); setNativeBalance('—'); return; }
     try {
@@ -373,7 +381,25 @@ export default function App() {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [account, isTestnet, poolResult, poolAddress, quoteDirection, fromAmount, slippage]);
 
+  function disconnectWallet() {
+    try { window.sessionStorage.setItem('ready-swap-wallet-disconnected', '1'); } catch { /* Local UI disconnect still applies for this render. */ }
+    setAccount('');
+    setChainId(null);
+    setNativeBalance('—');
+    setExploreBalances({});
+    setInputTokenBalance('—');
+    setOutputTokenBalance('—');
+    setLpPositions([]);
+    setLpError('');
+    setSwapReview(null);
+    setQuoteResult(null);
+    setSwapQuotePreview('');
+    setSwapQuotePreviewStatus('');
+    setNotice('Wallet disconnected from READY SWAP. Reconnect whenever you are ready.');
+  }
+
   async function connectWallet() {
+    try { window.sessionStorage.removeItem('ready-swap-wallet-disconnected'); } catch { /* Continue if storage is unavailable. */ }
     const provider = getWalletProvider();
     if (!provider) { setNotice('Wallet not detected. Open READY SWAP in a browser with the OKX Wallet extension enabled, or use the OKX wallet browser.'); return; }
     activeWalletProvider = provider;
@@ -1284,7 +1310,7 @@ export default function App() {
   return <div className="app-shell">
     <header className="topbar">
       <a className="brand" href="#top" aria-label="READY SWAP home"><span className="brand-mark"><ArrowLeftRight size={21}/></span><span>READY<span className="brand-light"> SWAP</span><small>DECENTRALIZED EXCHANGE</small></span></a>
-      <div className="top-actions"><span className="network-pill"><span className="pulse-dot"/>GIWA TESTNET</span><button className="wallet-button" onClick={account ? () => setNotice(`Connected wallet: ${account}`) : connectWallet} disabled={connecting}><Wallet size={16}/>{connecting ? 'Connecting…' : account ? shortAddress(account) : 'Connect wallet'}</button></div>
+      <div className="top-actions"><span className="network-pill"><span className="pulse-dot"/>GIWA TESTNET</span>{account ? <><button className="wallet-button" onClick={() => setNotice(`Connected wallet: ${account}`)}><Wallet size={16}/>{shortAddress(account)}</button><button className="wallet-disconnect" onClick={disconnectWallet}>Disconnect</button></> : <button className="wallet-button" onClick={connectWallet} disabled={connecting}><Wallet size={16}/>{connecting ? 'Connecting…' : 'Connect wallet'}</button>}</div>
     </header>
     <main id="top" className="main-content">
       <div className="eyebrow"><span className="eyebrow-line"/>THE GIWA ECOSYSTEM</div>

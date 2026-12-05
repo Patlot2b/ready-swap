@@ -50,3 +50,6 @@
 
 /* Focus the Swap tab on the trading form only. */
 .swap-layout.swap-only{display:block;max-width:480px;margin:0 auto}
+
+.wallet-disconnect{border:1px solid #52627a;background:transparent;color:#c1cde0;border-radius:9px;padding:10px 12px;font-size:11px;font-weight:800;white-space:nowrap}.wallet-disconnect:hover{border-color:#e18b8b;color:#ffd0d0;background:#3a2028}
+@media(max-width:650px){.top-actions{gap:7px}.wallet-disconnect{padding:9px 8px;font-size:9px}}
