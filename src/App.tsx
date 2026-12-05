@@ -192,6 +192,20 @@ export default function App() {
   const readyProbeAmountValue = /^[1-9]\d*$/.test(readyProbeAmountRaw.trim()) ? BigInt(readyProbeAmountRaw.trim()) : 0n;
   const chainLabel = chainId === null ? 'Network not connected' : isTestnet ? 'GIWA Testnet' : `Unsupported network (${chainId})`;
 
+  // Pools now uses automatic discovery and a read-only inspector. Keep the
+  // legacy market/LP handlers dormant while the separate Portfolio workflow
+  // is retained; these references satisfy noUnusedLocals without exposing
+  // market creation controls on the Pools page.
+  void [
+    BarChart3, setMarketBase, setMarketQuote, setMarketBinStep, setMarketInitialPrice,
+    marketLoading, marketError, createPoolLoading, createdPoolTx, setReadyProbeAmountRaw,
+    readyRegistrationLoading, readyRegistrationTx, readyTokenSupported, readyWalletAllowance,
+    setPositionBaseAmount, setPositionQuoteAmount, setPositionWidth, createPositionLoading,
+    createdPosition, setTopUpTokenId, setTopUpBaseAmount, setTopUpQuoteAmount, topUpLoading,
+    topUpTx, readyProbeAmountValue, discoverMarket, approveReadyRegistry, registerReadyToken,
+    createAlmmPool, createAlmmPosition, addLiquidityToPosition,
+  ];
+
   async function refreshWallet() {
     const provider = getWalletProvider();
     if (!provider) { setAccount(''); setChainId(null); setNativeBalance('—'); return; }
