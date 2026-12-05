@@ -40,3 +40,20 @@ jobs:
       - name: Inspect READY, TAMM, and implementation source metadata (read-only)
         timeout-minutes: 2
         run: node scripts/inspect-token-source.mjs
+      - name: Qualify legacy tAMM live route and buy/sell quotes (read-only)
+        id: legacy-tamm-preflight
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          set +e
+          node scripts/check-legacy-tamm.mjs > /tmp/legacy-tamm-preflight.json 2>&1
+          result=$?
+          cat /tmp/legacy-tamm-preflight.json
+          {
+            echo "### Legacy tAMM live read-only qualification"
+            echo '```json'
+            cat /tmp/legacy-tamm-preflight.json
+            echo '```'
+            echo "Exit code: $result"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$result"

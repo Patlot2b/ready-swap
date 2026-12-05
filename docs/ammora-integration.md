@@ -107,3 +107,37 @@ READY and TAMM both currently return `isPoolTokenSupported=false`. The official 
 ## Current app status
 
 The frontend now includes: (a) ERC-20 bytecode and metadata checks before ALMM factory preflight; (b) factory membership and pool-state inspection; (c) read-only exact-input quotes; and (d) an ALMM exact-input plan/sign path that requires a full fill, displays approval requirements, re-plans immediately before signing, simulates calldata after approvals, and waits for the swap receipt. The token registry now lists READY (`0xcdaa86fac5776eDb80BDEFb4b18dB7Ea14084755`) and GIWA WETH as the initial active assets. The market discovery defaults to the canonical address order WETH (base) / READY (quote). TAMM is retained as a planned, disabled token; USDC is planned without an address and remains disabled. Registry activation is not proof of token admission or pool availability. No private key or seed phrase is requested or stored. ALMM pool creation is now wired through `ALMMFactoryClient.planCreatePool` in the Pools page. The frontend repeats token bytecode checks, checks canonical token ordering, rebuilds the SDK creation plan, compares the predicted pool against the fresh discovery result, simulates the call, asks the connected wallet to sign, waits for the receipt, and confirms factory membership. No pool is created automatically by discovery. Initial balanced liquidity position creation is now wired through `ALMMClient.planCreateStrategyPosition` using the live active bin, a configurable symmetric bin width, strategy 0, 100 bps share slippage, five-bin active-price movement bound, exact SDK approval requirements, simulation, wallet signing, canonical receipt status, and manager ERC-721 mint-event reconciliation. Adding liquidity to an existing position is now wired through `ALMMClient.getPositionContext` and `planAddLiquidityByWeight`. The UI checks `ownerOf` against the connected wallet, uses equal base/quote weights over the NFT's existing bin range, rejects ranges above 64 bins, follows the SDK's exact approval requirements, simulates the planned call, and reconciles the receipt. Removing liquidity and position enumeration remain separate follow-up work. A small-value testnet swap and live READY/WETH pool discovery are still required before declaring the integration operational.
+
+
+## Legacy tAMM route — isolated read-only qualification
+
+A separate third-party reference implementation is available in https://github.com/wallechj/giwapad (`lib/ammora.ts`). It documents the legacy tAMM addresses below and uses the SDK's legacy-generation quote/builders. This is implementation evidence, not an official deployment attestation or proof that the route is currently healthy:
+
+- Token: `0x10B3Cc2fc981277Ada576891CF649D0ABA768B06` (reference decimals: 6)
+- Curve: `0x1FD82a1BeAff168BdeFC790EB0f1A50f7C53b978`
+- Router: `0x4FC91b90087288520A7bB4aA7Ab5441bb4E9C496`
+- Quote asset: GIWA WETH `0x4200000000000000000000000000000000000006`
+
+The reference's route rule is: status 1 quotes against the curve; status 3 requires a nonzero `canonicalPool` and quotes against that pool. Other statuses are not tradable. The current READY SWAP ALMM Registry gate remains independent; do not add tAMM to the ALMM token registry or bypass `isPoolTokenSupported=false`.
+
+A diagnostic has been added at `scripts/check-legacy-tamm.mjs`:
+
+```bash
+TAMM_WALLET_ADDRESS=0xYourWalletAddress node scripts/check-legacy-tamm.mjs
+```
+
+Set `TAMM_WALLET_ADDRESS` to opt into read-only `balanceOf(wallet)` and `allowance(wallet, router)` reads. The script reports raw and human-readable values and marks wallet-level sell simulation as blocked when the balance or allowance is zero. It does not alter state or use a state override; a nonzero allowance is only a prerequisite, not proof that router-level SELL execution succeeds.
+
+It checks chain ID, bytecode presence, tAMM symbol/decimals, curve status, canonical pool, and sample read-only buy/sell quotes for the applicable route. It never creates a wallet, signs, approves, registers a token, creates a pool, or broadcasts a transaction. An RPC error or failed quote is a blocked result, not permission to trade.
+
+Latest read-only live qualification (GIWA Sepolia, observed block 43121230):
+- Curve status: `3` (migrated); `canonicalPool` is `0x1EF92A6a9BB4bBed2b385Dd5E688F88e7965BCf8`.
+- At block `43121335`, `0.001 WETH` quoted to `0.28066 tAMM`; `1 tAMM` quoted to `0.003492109002325077 WETH`. Quotes are block-sensitive and are not guaranteed execution prices.
+- tAMM, curve and canonical pool are EIP-1167 minimal proxies. The observed implementation addresses were `0x4f195deAfC159B5A0342b292c7B6AdDe0Df9A664`, `0xaA5C0ed2c3e38f45E551D028D25249AeEa61DD90`, and `0x13bF46FF9d0aEc90f32766205859117475b0FA1C`, respectively. The diagnostic now reports proxy and implementation runtime code hashes. These hashes are point-in-time fingerprints, not proof that the code is official or audited.
+- Router runtime code hash observed: `0x5dfdc0264cc63f8ca76f12b251ad142fc0143783a8389e0ed0a9d5431ef64ded`.
+
+The diagnostic constructs the migrated-pool buy calldata with the Ammora SDK builder and performs a read-only router `eth_call` using a burn-address recipient. CI observed `buyRouterEthCall: success` with a 0.001 WETH call value and non-empty return data. This is an EVM call simulation only; no transaction was broadcast. The sell side is quote-checked, but router-level sell simulation is deliberately not claimed: that requires a wallet with sufficient tAMM balance and an allowance to the router. A wallet-specific sell simulation must be performed after the user connects a wallet, without requesting a signature or broadcasting.
+
+Important limitations: the addresses and ABI originate from a third-party public implementation, not an official deployment attestation. The code hashes are not independently pinned to official source builds, and the diagnostic does not establish ALMM token-policy admission. Its output must be reviewed against official Ammora deployment evidence before any adapter is enabled. The active app remains on the ALMM integration; tAMM must not bypass `isPoolTokenSupported=false`.
+
+The buy router `eth_call` passed, but official deployment provenance and a wallet-context sell simulation remain outstanding. tAMM therefore remains disabled and no legacy tAMM swap control is exposed. No pool is created and no transaction is sent by this diagnostic.
