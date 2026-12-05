@@ -80,7 +80,6 @@ async function main() {
     { symbol: 'WETH', address: '0x4200000000000000000000000000000000000006' },
     { symbol: 'READY', address: '0xcdaa86fac5776eDb80BDEFb4b18dB7Ea14084755' },
     { symbol: 'TAMM', address: '0x10B3Cc2fc981277Ada576891CF649D0ABA768B06' },
-    { symbol: 'USDCR', address: '0x895c4d4CAc36B87D024E61BAFD3253d4c3D8e436' },
   ];
   const tokenResults = [];
   for (const item of tokens) {
