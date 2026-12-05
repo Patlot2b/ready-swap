@@ -91,6 +91,7 @@ function shortAddress(value: string) { return `${value.slice(0, 6)}…${value.sl
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('Explore');
+  const [showCreatePool, setShowCreatePool] = useState(false);
   const [exploreSearch, setExploreSearch] = useState('');
   const [account, setAccount] = useState('');
   const [chainId, setChainId] = useState<number | null>(null);
@@ -1328,7 +1329,40 @@ export default function App() {
           <div className="pool-readonly-note"><LockKeyhole size={13}/> Pool data is read directly from GIWA Sepolia. This page does not create pools, request approvals, or submit transactions.</div>
         </div>
       </section>}
-      {tab === 'More' && <section className="more-page"><div className="more-grid"><button className="more-card" onClick={() => {setTab('Pools');setNotice('Liquidity tools are available in Pools.')}}><Droplets/><b>Liquidity tools</b><span>Create pools, add liquidity, inspect positions, and withdraw.</span></button><button className="more-card" onClick={() => {setTab('Explore');setNotice('Token registry opened.')}}><Search/><b>Token registry</b><span>Review configured and planned assets for GIWA Sepolia.</span></button><button className="more-card" onClick={() => {setTab('Swap');setSettingsOpen(true);}}><Settings2/><b>Swap settings</b><span>Review slippage tolerance and swap preparation settings.</span></button><button className="more-card" onClick={account ? (isTestnet ? () => setNotice(`Wallet connected: ${shortAddress(account)} · ${chainLabel}`) : requestTestnetSwitch) : connectWallet}><Wallet/><b>{account ? (isTestnet ? "Wallet connected" : "Switch to GIWA Sepolia") : "Connect wallet"}</b><span>{account ? `${shortAddress(account)} · ${chainLabel}` : "Connect a wallet to access testnet features."}</span></button><article className="more-card more-static"><ShieldCheck/><b>Network & safety</b><span>GIWA Sepolia · Chain ID {GIWA_TESTNET_CHAIN_ID}. Never share your seed phrase or private key.</span><small>Testnet only · Verify every transaction in your wallet</small></article></div></section>}
+      {tab === 'More' && <section className="more-page"><div className="more-grid">
+        <button className="more-card" onClick={() => {setShowCreatePool(value => !value);setMarketError('');setMarketResult(null);}}><Droplets/><b>Create pool</b><span>Run factory preflight and create a new ALMM pool when eligible.</span></button>
+        <a className="more-card" href="https://sepolia-bridge.giwa.io/" target="_blank" rel="noreferrer"><ArrowLeftRight/><b>Bridge testnet</b><span>Bridge test ETH between Ethereum Sepolia and GIWA Sepolia.</span><small>GIWA bridge · Superbridge</small></a>
+        <a className="more-card" href="https://faucet.giwa.io/" target="_blank" rel="noreferrer"><Droplets/><b>GIWA Sepolia faucet</b><span>Get free testnet ETH for gas on GIWA Sepolia.</span><small>Official GIWA faucet</small></a>
+        <button className="more-card" onClick={() => {setTab('Explore');setNotice('Token registry opened.')}}><Search/><b>Token registry</b><span>Review configured and planned assets for GIWA Sepolia.</span></button>
+        <button className="more-card" onClick={() => {setTab('Swap');setSettingsOpen(true);}}><Settings2/><b>Swap settings</b><span>Review slippage tolerance and swap preparation settings.</span></button>
+        <button className="more-card" onClick={account ? (isTestnet ? () => setNotice(`Wallet connected: ${shortAddress(account)} · ${chainLabel}`) : requestTestnetSwitch) : connectWallet}><Wallet/><b>{account ? (isTestnet ? "Wallet connected" : "Switch to GIWA Sepolia") : "Connect wallet"}</b><span>{account ? `${shortAddress(account)} · ${chainLabel}` : "Connect a wallet to access testnet features."}</span></button>
+        <article className="more-card more-static"><ShieldCheck/><b>Network & safety</b><span>GIWA Sepolia · Chain ID {GIWA_TESTNET_CHAIN_ID}. Never share your seed phrase or private key.</span><small>Testnet only · Verify every transaction in your wallet</small></article>
+      </div>
+      {showCreatePool && <div className="empty-state market-discovery create-pool-panel">
+        <div className="empty-icon"><Droplets size={26}/></div><h2>Create an ALMM pool</h2>
+        <p>Creation is available only for enabled tokens supported by the Ammora Registry. Factory preflight runs first; no transaction is sent until you press Create pool and confirm it in your wallet.</p>
+        <div className="market-fields">
+          <label>Base token address<input value={marketBase} onChange={e => {setMarketBase(e.target.value);setMarketResult(null);}} spellCheck={false}/></label>
+          <label>Quote token address<input value={marketQuote} onChange={e => {setMarketQuote(e.target.value);setMarketResult(null);}} spellCheck={false}/></label>
+          <label>Bin step (bps)<input value={marketBinStep} onChange={e => {setMarketBinStep(e.target.value);setMarketResult(null);}} inputMode="numeric"/></label>
+          <label>Initial price (Quote per 1 Base)<input value={marketInitialPrice} onChange={e => {setMarketInitialPrice(e.target.value);setMarketResult(null);}} inputMode="decimal" placeholder="Enter independently verified price"/></label>
+        </div>
+        <button className="secondary-button market-button" onClick={discoverMarket} disabled={marketLoading}>{marketLoading ? 'Checking factory…' : 'Check pool availability'}</button>
+        {marketError && <p className="pool-error" role="alert">{marketError}</p>}
+        {marketResult && <div className="market-result">
+          <div><span>Pair</span><b>{marketResult.baseSymbol} / {marketResult.quoteSymbol}</b></div>
+          <div><span>Factory result</span><b>{marketResult.route === 'existing-pool' ? 'Pool already exists' : 'No existing pool'}</b></div>
+          <div><span>Predicted pool</span><b>{shortAddress(marketResult.predictedPool)}</b></div>
+          <div><span>Base / Quote policy</span><b>{marketResult.basePolicySupported ? 'Base supported' : 'Base unsupported'} · {marketResult.quotePolicySupported ? 'Quote supported' : 'Quote unsupported'}</b></div>
+          {marketResult.issues.map((issue,i)=><p className="pool-error" key={i}>{issue}</p>)}
+          {marketResult.route === 'existing-pool' && <p className="pool-readonly-note">A pool already exists for this pair and bin step. Use Pools to inspect it; no duplicate will be created.</p>}
+          <button className="primary-button market-button" onClick={createAlmmPool} disabled={createPoolLoading || !account || !isTestnet || marketResult.route !== 'no-existing-pool' || marketResult.issues.length > 0 || !marketResult.basePolicySupported || !marketResult.quotePolicySupported}>{createPoolLoading ? 'Waiting for wallet / confirmation…' : 'Create pool'}</button>
+          {!account && <p>Connect wallet to GIWA Sepolia to create a pool.</p>}
+          {account && !isTestnet && <button className="secondary-button" onClick={requestTestnetSwitch}>Switch to GIWA Sepolia</button>}
+          {createdPoolTx && <p>Transaction: <a href={'https://sepolia-explorer.giwa.io/tx/' + createdPoolTx} target="_blank" rel="noreferrer">{createdPoolTx}</a></p>}
+        </div>}
+      </div>}
+      </section>}
       {tab === 'Portfolio' && <section className="pool-page"><div className="empty-state market-discovery"><div className="empty-icon"><LayoutGrid size={26}/></div><h2>Your liquidity positions.</h2><p>Portfolio scans ALMM NFTs from ERC-721 Transfer history on GIWA Sepolia, then verifies ownerOf and position details directly on-chain. History is read in block ranges to respect RPC limits.</p><button className="primary-button market-button" onClick={loadOwnedAlmmPositions} disabled={lpLoading || !account || !isTestnet}>{lpLoading ? 'Scanning wallet positions…' : 'Refresh LP positions'}</button>{!account && <button className="secondary-button" onClick={connectWallet}>Connect wallet</button>}{account && !isTestnet && <p className="pool-error">Switch your wallet to GIWA Sepolia to view positions.</p>}{lpError && <p className="pool-error" role="alert">{lpError}</p>}{lpPositions.length > 0 && <div className="market-result">{lpPositions.map(position => <div key={position.tokenId}><span>ALMM Position NFT #{position.tokenId}</span><b>{position.pair} · {position.binStep} bps · bins {position.lowerBinId}–{position.upperBinId}</b><small>{shortAddress(position.pool)}</small></div>)}</div>}{account && isTestnet && lpPositions.length === 0 && !lpLoading && <p>Select Refresh LP positions to scan NFTs owned by your wallet.</p>}</div><div className="empty-state market-discovery"><h2>Withdraw liquidity.</h2><p>Withdrawals use the official Ammora SDK 0.3.9 plan. Enter an NFT shown in the list above. Your wallet will request transaction confirmation.</p><div className="market-fields"><label>Position NFT ID<input value={withdrawTokenId} onChange={e => setWithdrawTokenId(e.target.value)} inputMode="numeric" placeholder="e.g. 1"/></label><label>Withdraw share (%)<input value={withdrawSharePercent} onChange={e => setWithdrawSharePercent(e.target.value)} inputMode="decimal" placeholder="100"/></label></div><button className="primary-button market-button" onClick={withdrawAlmmLiquidity} disabled={withdrawLoading || !account || !isTestnet}>{withdrawLoading ? 'Preparing / confirming withdrawal…' : 'Withdraw liquidity'}</button>{withdrawTx && <p>Withdrawal transaction: <a href={'https://sepolia-explorer.giwa.io/tx/' + withdrawTx} target="_blank" rel="noreferrer">{withdrawTx}</a></p>}{lpError && <p className="pool-error" role="alert">{lpError}</p>}</div></section>}
 
       <section className="bottom-banner"><div className="banner-icon"><ShieldCheck size={20}/></div><div><b>Testnet first. Safety always.</b><p>READY SWAP is currently configured for GIWA Testnet only. Never enter your seed phrase or private key.</p></div><span className="banner-status"><span className="pulse-dot"/>TESTNET ONLY</span></section>
