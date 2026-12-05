@@ -321,7 +321,7 @@ export default function App() {
       }
       const { baseSupported: basePolicySupported, quoteSupported: quotePolicySupported } = await readAmmoraTokenPolicy(baseToken, quoteToken);
       let initialBinId: number | null = null;
-      if (/^(0|[1-9]\\d*)(\\.\\d{1,18})?$/.test(marketInitialPrice) && Number(marketInitialPrice) > 0) {
+      if (/^(0|[1-9]\d*)(\.\d{1,18})?$/.test(marketInitialPrice) && Number(marketInitialPrice) > 0) {
         const initialPriceX128 = parseUnits(marketInitialPrice, 18) * 2n ** 128n * 10n ** BigInt(quoteDecimals) / (10n ** 18n * 10n ** BigInt(baseDecimals));
         initialBinId = getALMMBinIdFromPriceX128(initialPriceX128, binStepBps);
       }
