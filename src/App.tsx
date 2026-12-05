@@ -234,18 +234,19 @@ export default function App() {
     } catch { setNotice('Could not switch automatically. Add GIWA Testnet using its official network details in your wallet, then reconnect.'); }
   }
 
-  async function inspectPool() {
+  async function inspectPool(requestedPoolAddress?: string): Promise<boolean> {
     setPoolError('');
     setPoolResult(null);
     setSwapReview(null);
     setQuoteResult(null);
-    if (!isAddress(poolAddress)) {
+    const targetPoolAddress = requestedPoolAddress ?? poolAddress;
+    if (!isAddress(targetPoolAddress)) {
       setPoolError('Enter a valid pool contract address.');
-      return;
+      return false;
     }
     setPoolLoading(true);
     try {
-      const pool = getAddress(poolAddress);
+      const pool = getAddress(targetPoolAddress);
       const contracts = ammoraDeployment.contracts.liquidityMarketMaker;
       const sdk = new ALMMClient(giwaPublicClient, pool, contracts.positionManager, contracts.binLens, ammoraClientOptions);
       const isCanonicalPool = await giwaPublicClient.readContract({ address: contracts.factory, abi: almmFactoryAbi, functionName: 'isPool', args: [pool] });
@@ -272,12 +273,61 @@ export default function App() {
       });
       setQuoteResult(null);
       setQuoteError('');
+      return true;
     } catch (error) {
       setPoolError(error instanceof Error ? error.message : 'Unable to read this pool as an ALMM pool.');
+      return false;
     } finally {
       setPoolLoading(false);
     }
   }
+
+  // Automatically locate the existing WETH/READY 10 bps pool after the wallet
+  // is confirmed on GIWA Sepolia. This is read-only: no approvals or tx prompts.
+  useEffect(() => {
+    if (!isTestnet) return;
+    let cancelled = false;
+    async function autoDiscoverReadyPool() {
+      try {
+        const baseToken = getAddress(GIWA_WETH_ADDRESS);
+        const quoteToken = getAddress(READY_TOKEN_ADDRESS);
+        const factoryAddress = ammoraDeployment.contracts.liquidityMarketMaker.factory;
+        const factory = new ALMMFactoryClient(giwaPublicClient, factoryAddress, ammoraClientOptions);
+        const preflight = await factory.getPoolCreationPreflight({
+          baseToken,
+          quoteToken,
+          binStepBps: 10,
+          activeId: 0,
+        });
+        const discoveredPool = preflight.existingPool;
+        if (discoveredPool.toLowerCase() === zeroAddress.toLowerCase()) {
+          if (!cancelled) setNotice('WETH / READY 10 bps pool was not found in the configured ALMM Factory. No transaction was sent.');
+          return;
+        }
+        const canonical = await giwaPublicClient.readContract({
+          address: factoryAddress,
+          abi: almmFactoryAbi,
+          functionName: 'isPool',
+          args: [discoveredPool],
+        });
+        if (!canonical) throw new Error('Factory returned a pool address that failed the membership check.');
+        if (cancelled) return;
+        setPoolAddress(discoveredPool);
+        const inspected = await inspectPool(discoveredPool);
+        if (!cancelled) {
+          setNotice(inspected
+            ? 'WETH / READY pool found and verified. The Swap screen is now connected to this pool.'
+            : 'WETH / READY pool was found in the Factory, but its state could not be loaded. Open Pools to see the read error.');
+        }
+      } catch (error) {
+        if (!cancelled) setNotice(error instanceof Error
+          ? `Automatic WETH / READY pool discovery failed: ${error.message}`
+          : 'Automatic WETH / READY pool discovery failed. Open Pools and run Find market.');
+      }
+    }
+    void autoDiscoverReadyPool();
+    return () => { cancelled = true; };
+  }, [isTestnet]);
 
   async function discoverMarket() {
     setMarketError('');
