@@ -4,9 +4,10 @@ import {
   giwaSepoliaAutoRouteDeployment,
   type AmmoraDeployment,
 } from '@ammora-protocol/sdk';
-import { getAddress, type Address } from 'viem';
+import { getAddress, type Address, type Hex } from 'viem';
 
 const address = (value: string): Address => getAddress(value.toLowerCase());
+const runtimeCodeHashes = profile.runtimeCodeHashes as Record<string, Hex>;
 const catalog = giwaSepoliaAutoRouteDeployment;
 
 const selected: AmmoraDeployment = {
@@ -27,7 +28,7 @@ const selected: AmmoraDeployment = {
     },
     policy: { tokenPolicyRegistry: address(profile.registry) },
   },
-  security: { runtimeCodeHashes: profile.runtimeCodeHashes },
+  security: { runtimeCodeHashes },
 };
 
 const normalized = createAmmoraDeploymentSource([selected]).resolve(91342);
@@ -35,10 +36,7 @@ if (!normalized || profile.id !== 'giwa-almm-unified-v1' || profile.chainId !== 
   throw new Error('READY SWAP requires the reviewed GIWA unified ALMM profile.');
 }
 
-export const ammoraDeployment: AmmoraDeployment = {
-  ...normalized,
-  startBlock: BigInt(profile.deploymentBlock),
-};
+export const ammoraDeployment: AmmoraDeployment = selected;
 export const ammoraRegistryAddress = address(profile.registry);
 export const ammoraClientOptions = {
   deploymentSource: createAmmoraDeploymentSource([{
@@ -49,9 +47,9 @@ export const ammoraClientOptions = {
         address: address(profile.factory),
         startBlock: BigInt(profile.deploymentBlock),
         version: profile.id,
-        runtimeCodeHash: profile.runtimeCodeHashes[profile.factory.toLowerCase()],
+        runtimeCodeHash: runtimeCodeHashes[profile.factory.toLowerCase()],
       }],
     },
-    runtimeCodeHashes: profile.runtimeCodeHashes,
+    runtimeCodeHashes,
   }]),
 };
