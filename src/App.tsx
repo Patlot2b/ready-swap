@@ -591,7 +591,7 @@ export default function App() {
         giwaPublicClient.readContract({ address: weth, abi: erc20Abi, functionName: 'symbol' }),
         giwaPublicClient.readContract({ address: weth, abi: erc20Abi, functionName: 'decimals' }),
       ]);
-      if (!code || code === '0x' || symbol !== 'WETH' || decimals !== poolResult.quoteDecimals) {
+      if (!code || code === '0x' || symbol !== 'WETH' || decimals !== poolResult.baseDecimals) {
         throw new Error('Kontrak WETH tidak cocok dengan metadata pool yang diperiksa. Wrap dibatalkan.');
       }
       const amount = parseUnits(fromAmount, decimals);
