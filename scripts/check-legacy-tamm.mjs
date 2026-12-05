@@ -14,6 +14,7 @@ import {
   formatUnits,
   getAddress,
   http,
+  keccak256,
   parseUnits,
   zeroAddress,
 } from 'viem';
@@ -65,22 +66,23 @@ const chain = defineChain({
 });
 const client = createPublicClient({ chain, transport: http(RPC_URL, { retryCount: 0 }) });
 
-async function codeExists(address, label) {
+async function readCodeAttestation(address, label) {
   const code = await client.getBytecode({ address });
   if (!code || code === '0x') throw new Error(`${label} has no deployed bytecode at ${address}`);
-  return true;
+  return { label, address, runtimeCodeHash: keccak256(code), bytecodeBytes: (code.length - 2) / 2 };
 }
 
 async function main() {
   const chainId = await client.getChainId();
   if (chainId !== CHAIN_ID) throw new Error(`Wrong chain: expected ${CHAIN_ID}, received ${chainId}`);
 
-  await Promise.all([
-    codeExists(TOKEN, 'tAMM token'),
-    codeExists(CURVE, 'legacy curve'),
-    codeExists(ROUTER, 'legacy router'),
-    codeExists(WETH, 'GIWA WETH'),
+  const [tokenCode, curveCode, routerCode, wethCode] = await Promise.all([
+    readCodeAttestation(TOKEN, 'tAMM token'),
+    readCodeAttestation(CURVE, 'legacy curve'),
+    readCodeAttestation(ROUTER, 'legacy router'),
+    readCodeAttestation(WETH, 'GIWA WETH'),
   ]);
+  const readBlock = await client.getBlockNumber();
 
   const [symbol, decimals, status, canonicalPool] = await Promise.all([
     client.readContract({ address: TOKEN, abi: erc20Abi, functionName: 'symbol' }),
@@ -91,6 +93,8 @@ async function main() {
 
   const result = {
     chainId,
+    readBlock: readBlock.toString(),
+    runtimeCodeAttestations: [tokenCode, curveCode, routerCode, wethCode],
     token: TOKEN,
     symbol,
     decimals,
@@ -135,7 +139,7 @@ async function main() {
       sell: { inputTAMM: '1', outputWETHRaw: sellQuote[0].amountOut.toString(), outputWETH: formatUnits(sellQuote[0].amountOut, 18), feeRaw: sellQuote[1].toString() },
     };
   } else if (status === 3 && canonicalPool.toLowerCase() !== zeroAddress.toLowerCase()) {
-    await codeExists(canonicalPool, 'canonical pool');
+    result.runtimeCodeAttestations.push(await readCodeAttestation(canonicalPool, 'canonical pool'));
     const buyInput = parseUnits('0.001', 18);
     const sellInput = parseUnits('1', decimals);
     const [buyQuote, sellQuote] = await Promise.all([
