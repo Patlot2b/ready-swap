@@ -8,6 +8,7 @@
  *
  * Run: node scripts/check-legacy-tamm.mjs
  */
+import { buildV3NativePoolExactInput } from '@ammora-protocol/sdk';
 import {
   createPublicClient,
   defineChain,
@@ -162,7 +163,30 @@ async function main() {
     if (buyQuote <= 0n || sellQuote <= 0n) {
       throw new Error(`canonical-pool quote returned zero output (buy=${buyQuote}, sell=${sellQuote})`);
     }
+    const simulationRecipient = getAddress('0x000000000000000000000000000000000000dEaD');
+    const buyTx = buildV3NativePoolExactInput(
+      canonicalPool,
+      buyInput,
+      (buyQuote * 9_900n) / 10_000n,
+      simulationRecipient,
+      BigInt(Math.floor(Date.now() / 1000) + 600),
+      zeroAddress,
+    );
+    const buySimulation = await client.call({
+      account: simulationRecipient,
+      to: ROUTER,
+      data: buyTx.data,
+      value: buyTx.value,
+    });
     result.route = 'migrated-canonical-pool';
+    result.simulation = {
+      buyRouterEthCall: 'success',
+      from: simulationRecipient,
+      to: ROUTER,
+      valueWei: buyTx.value.toString(),
+      returnData: buySimulation.data ?? '0x',
+      sellRouterEthCall: 'not-run; requires a wallet with tAMM balance and router allowance',
+    };
     result.sampleQuotes = {
       buy: { inputWETH: '0.001', outputTAMMRaw: buyQuote.toString(), outputTAMM: formatUnits(buyQuote, decimals) },
       sell: { inputTAMM: '1', outputWETHRaw: sellQuote.toString(), outputWETH: formatUnits(sellQuote, 18) },
