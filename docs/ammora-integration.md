@@ -56,6 +56,20 @@ Before wiring this into the browser, READY SWAP must establish:
 
 Official reference: https://docs.ammora.org/guides/src-routing-readme
 
+## Explicit GIWA ALMM unified profile — read-only gate
+
+The official Ammora examples publish an opt-in `giwa-almm-unified-v1` profile for GIWA Sepolia (91342). Its shared Factory, Registry, Position Manager, Reward Manager, fee controller, lens, and runtime hashes are pinned in `config/ammora/giwa-almm-unified-v1.json`. This profile is separate from the SDK's default `giwaSepoliaAutoRouteDeployment`; do not mix addresses or assume an existing pool/position migrates.
+
+Run the read-only attestation with:
+
+```bash
+node scripts/check-almm-unified-profile.mjs
+```
+
+It verifies chain ID, every published runtime code hash, the Factory-to-Registry binding, and live ERC-20 metadata plus Registry policy reads for WETH, READY, and TAMM. It never signs, approves, registers, creates a pool, or broadcasts a transaction. A passing deployment check does not by itself approve an asset: READY and TAMM remain blocked for new liquidity/trades until their exact-transfer policy and issuer/token controls are reviewed. Do not enable a token from the frontend's local registry flag alone.
+
+Official source: https://docs.ammora.org/guides/almm-unified and https://github.com/AmmoraLabs/ammora-examples/tree/main/extensions/almm-unified
+
 ## Frontend implementation sequence
 
 1. Import the pinned SDK only in a dedicated adapter module; keep CLI/private-key helpers out of the browser bundle.
