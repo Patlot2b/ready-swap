@@ -30,7 +30,7 @@ export const TOKEN_REGISTRY: readonly RegisteredToken[] = [
     status: 'active',
   },
   {
-    symbol: 'TAMM',
+    symbol: 'tAMM',
     name: 'Ammora TAMM',
     address: '0x10B3Cc2fc981277Ada576891CF649D0ABA768B06',
     decimals: 6,
