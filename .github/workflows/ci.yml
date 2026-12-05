@@ -37,3 +37,5 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Verify unified deployment and token policy (read-only)
         run: node scripts/check-almm-unified-profile.mjs
+      - name: Inspect READY and TAMM explorer source metadata (read-only)
+        run: node scripts/inspect-token-source.mjs
