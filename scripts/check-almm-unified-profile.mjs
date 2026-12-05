@@ -70,6 +70,7 @@ async function main() {
     address: factory,
     abi: factoryAbi,
     functionName: 'tokenPolicyRegistry',
+    blockNumber,
   });
   if (boundRegistry.toLowerCase() !== registry.toLowerCase()) {
     throw new Error(`Factory/Registry binding mismatch: factory returned ${boundRegistry}`);
@@ -83,11 +84,8 @@ async function main() {
   const tokenResults = [];
   for (const item of tokens) {
     const address = getAddress(item.address);
-    const code = await client.getBytecode({ address });
-    if (!code || code === '0x') {
-      tokenResults.push({ requestedSymbol: item.symbol, address, status: 'NO_CONTRACT_BYTECODE' });
-      continue;
-    }
+    const code = await client.getBytecode({ address, blockNumber });
+    if (!code || code === '0x') throw new Error(`Missing token bytecode for ${item.symbol} at ${address}`);
     const [symbol, decimals, policy, ownerPolicyConfigured, poolSupported] = await Promise.all([
       client.readContract({ address, abi: tokenAbi, functionName: 'symbol', blockNumber }),
       client.readContract({ address, abi: tokenAbi, functionName: 'decimals', blockNumber }),
