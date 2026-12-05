@@ -30,10 +30,11 @@ export const TOKEN_REGISTRY: readonly RegisteredToken[] = [
     status: 'active',
   },
   {
-    symbol: 'USDC',
-    name: 'USD Coin',
-    address: null,
-    decimals: null,
+    symbol: 'USDCR',
+    name: 'USDCR',
+    address: '0x895c4d4CAc36B87D024E61BAFD3253d4c3D8e436',
+    decimals: 6,
+    // Listed for discovery; trading stays disabled until Ammora policy is verified.
     enabled: false,
     status: 'planned',
   },
