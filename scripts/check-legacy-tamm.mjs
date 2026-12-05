@@ -121,6 +121,14 @@ async function main() {
         args: [sellInput, true],
       }),
     ]);
+    for (const [label, quote, requested] of [
+      ['buy', buyQuote[0], buyInput],
+      ['sell', sellQuote[0], sellInput],
+    ]) {
+      if (quote.amountIn !== requested || quote.amountLeft !== 0n || quote.amountOut <= 0n) {
+        throw new Error(`${label} curve quote is partial or non-executable (amountIn=${quote.amountIn}, amountLeft=${quote.amountLeft}, amountOut=${quote.amountOut})`);
+      }
+    }
     result.route = 'active-curve';
     result.sampleQuotes = {
       buy: { inputWETH: '0.001', outputTAMMRaw: buyQuote[0].amountOut.toString(), outputTAMM: formatUnits(buyQuote[0].amountOut, decimals), feeRaw: buyQuote[1].toString() },
@@ -134,6 +142,9 @@ async function main() {
       client.readContract({ address: canonicalPool, abi: poolAbi, functionName: 'quoteExactIn', args: [WETH, buyInput] }),
       client.readContract({ address: canonicalPool, abi: poolAbi, functionName: 'quoteExactIn', args: [TOKEN, sellInput] }),
     ]);
+    if (buyQuote <= 0n || sellQuote <= 0n) {
+      throw new Error(`canonical-pool quote returned zero output (buy=${buyQuote}, sell=${sellQuote})`);
+    }
     result.route = 'migrated-canonical-pool';
     result.sampleQuotes = {
       buy: { inputWETH: '0.001', outputTAMMRaw: buyQuote.toString(), outputTAMM: formatUnits(buyQuote, decimals) },
