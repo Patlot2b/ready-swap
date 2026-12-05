@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<defs>
+  <radialGradient id="blue" cx="50%" cy="48%" r="65%"><stop offset="0" stop-color="#061a25"/><stop offset=".58" stop-color="#073c70"/><stop offset="1" stop-color="#00101e"/></radialGradient>
+  <radialGradient id="core" cx="50%" cy="42%" r="65%"><stop offset="0" stop-color="#07110f"/><stop offset="1" stop-color="#020909"/></radialGradient>
+  <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#a4ffff"/><stop offset=".45" stop-color="#00eaff"/><stop offset="1" stop-color="#0875d7"/></linearGradient>
+  <filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="7" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.5"/></filter>
+</defs>
+<circle cx="256" cy="256" r="255" fill="url(#blue)"/>
+<g opacity=".2" stroke="#18baff" stroke-width="2">
+ <path d="M0 250H95M417 250H512M256 0V64M256 448V512M72 72L124 124M388 388L440 440M440 72L388 124M124 388L72 440"/>
+ <path d="M0 330H80M432 182H512M180 0V58M330 454V512"/>
+</g>
+<circle cx="256" cy="256" r="222" fill="none" stroke="#00baff" stroke-width="3" opacity=".45" filter="url(#glow)"/>
+<circle cx="256" cy="256" r="209" fill="none" stroke="#04eaff" stroke-width="3" filter="url(#glow)" stroke-dasharray="410 900" transform="rotate(-150 256 256)"/>
+<circle cx="256" cy="256" r="202" fill="none" stroke="url(#ring)" stroke-width="7" filter="url(#glow)"/>
+<circle cx="256" cy="256" r="176" fill="none" stroke="#00eaff" stroke-width="5" opacity=".9" filter="url(#glow)"/>
+<circle cx="256" cy="256" r="164" fill="none" stroke="#9affff" stroke-width="4" filter="url(#soft)"/>
+<circle cx="256" cy="256" r="148" fill="url(#core)" stroke="#b5ffff" stroke-width="5" filter="url(#glow)"/>
+<g transform="translate(141.4 136.9) scale(.135)">
+ <path fill="#8ff7f2" d="M 376,980 L 373,984 L 373,1223 L 385,1238 L 390,1240 L 390,1243 L 584,1438 L 825,1440 L 828,1436 L 828,1348 L 821,1334 L 473,984 L 461,980 Z"/>
+ <path fill="#8ff7f2" d="M 872,980 L 869,984 L 869,1222 L 873,1230 L 893,1247 L 892,1249 L 915,1272 L 918,1271 L 924,1281 L 1078,1436 L 1083,1436 L 1083,1439 L 1323,1440 L 1326,1431 L 1326,1356 L 1324,1342 L 1022,1038 L 1019,1038 L 1019,1034 L 969,984 L 961,980 L 948,979 Z"/>
+ <path fill="#8ff7f2" d="M 368,328 L 369,435 L 379,442 L 380,447 L 387,450 L 388,455 L 471,536 L 1049,537 L 1069,547 L 1092,568 L 1107,594 L 1112,620 L 1112,647 L 1110,646 L 1104,668 L 1093,687 L 1070,711 L 1043,723 L 471,724 L 457,735 L 368,826 L 367,928 L 371,933 L 1119,931 L 1173,908 L 1223,871 L 1265,825 L 1302,763 L 1319,716 L 1331,649 L 1328,580 L 1320,542 L 1309,509 L 1284,460 L 1246,410 L 1198,368 L 1162,346 L 1103,325 L 371,325 Z"/>
+</g>
+</svg>
