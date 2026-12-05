@@ -29,15 +29,6 @@ export const TOKEN_REGISTRY: readonly RegisteredToken[] = [
     enabled: true,
     status: 'active',
   },
-  {
-    symbol: 'USDCR',
-    name: 'USDCR',
-    address: '0x895c4d4CAc36B87D024E61BAFD3253d4c3D8e436',
-    decimals: 6,
-    // Listed for discovery; trading stays disabled until Ammora policy is verified.
-    enabled: false,
-    status: 'planned',
-  },
 ] as const;
 
 export const ACTIVE_SWAP_TOKENS = TOKEN_REGISTRY.filter((token) => token.enabled);
