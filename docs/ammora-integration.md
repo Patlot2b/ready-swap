@@ -70,6 +70,8 @@ It verifies chain ID, every published runtime code hash, the Factory-to-Registry
 
 Official source: https://docs.ammora.org/guides/almm-unified and https://github.com/AmmoraLabs/ammora-examples/tree/main/extensions/almm-unified
 
+The frontend now selects the unified profile through `src/ammoraDeployment.ts` rather than using the SDK catalog's default AutoRoute deployment for ALMM. Market discovery reads `isPoolTokenSupported` for both assets; pool creation, LP creation/top-up, swap quote and swap execution recheck the same live Registry gate. The WETH/TAMM preset uses canonical token order (TAMM base, WETH quote) because the TAMM address sorts below WETH. These checks do not register a token or submit a transaction.
+
 ### Live GIWA Sepolia snapshot (PR validation)
 
 A read-only CI run observed block `43101195` on chain `91342`:
