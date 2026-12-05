@@ -634,6 +634,11 @@ export default function App() {
       const canonical = await giwaPublicClient.readContract({ address: contracts.factory, abi: almmFactoryAbi, functionName: 'isPool', args: [pool] });
       if (!canonical) throw new Error('Pool tidak terdaftar pada ALMM Factory yang dipilih.');
       const sdk = new ALMMClient(giwaPublicClient, pool, contracts.positionManager, contracts.binLens, ammoraClientOptions);
+      const livePoolState = await sdk.getPoolState();
+      if (livePoolState.baseToken.toLowerCase() !== poolResult.baseToken.toLowerCase()
+        || livePoolState.quoteToken.toLowerCase() !== poolResult.quoteToken.toLowerCase()) {
+        throw new Error('Pasangan token pool berubah atau alamat pool tidak cocok dengan hasil Inspect. Periksa ulang pool.');
+      }
       const baseForQuote = quoteDirection === 'base-to-quote';
       const inputDecimals = baseForQuote ? poolResult.baseDecimals : poolResult.quoteDecimals;
       const outputDecimals = baseForQuote ? poolResult.quoteDecimals : poolResult.baseDecimals;
@@ -701,6 +706,12 @@ export default function App() {
       const canonical = await giwaPublicClient.readContract({ address: contracts.factory, abi: almmFactoryAbi, functionName: 'isPool', args: [pool] });
       if (!canonical) throw new Error('Pool tidak lagi terdaftar pada factory.');
       const sdk = new ALMMClient(giwaPublicClient, pool, contracts.positionManager, contracts.binLens, ammoraClientOptions);
+      const livePoolState = await sdk.getPoolState();
+      const expectedOutputToken = quoteDirection === 'base-to-quote' ? livePoolState.quoteToken : livePoolState.baseToken;
+      if (expectedOutputToken.toLowerCase() !== swapReview.outputToken.toLowerCase()) {
+        setSwapReview(null);
+        throw new Error('Token output pool tidak cocok dengan review. Periksa ulang pool dan siapkan swap baru.');
+      }
       const baseForQuote = quoteDirection === 'base-to-quote';
       const slippageBps = Math.round(Number(slippage) * 100);
       const plan = await sdk.planSwapExactInput({
@@ -749,6 +760,14 @@ export default function App() {
           const approvalReceipt = await giwaPublicClient.waitForTransactionReceipt({ hash });
           if (approvalReceipt.status !== 'success') throw new Error('Transaksi approval gagal. Swap tidak dikirim.');
         }
+      }
+      const [chainBeforeSwap, accountsBeforeSwap] = await Promise.all([
+        window.ethereum.request({ method: 'eth_chainId' }) as Promise<string>,
+        window.ethereum.request({ method: 'eth_accounts' }) as Promise<string[]>,
+      ]);
+      if (Number.parseInt(chainBeforeSwap, 16) !== GIWA_TESTNET_CHAIN_ID
+        || accountsBeforeSwap[0]?.toLowerCase() !== account.toLowerCase()) {
+        throw new Error('Wallet berubah setelah approval. Swap dibatalkan; periksa jaringan dan akun sebelum menyiapkan ulang.');
       }
       await giwaPublicClient.call({
         account: walletAccount,
