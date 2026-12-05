@@ -4,8 +4,41 @@ import { ALMMClient, ALMMFactoryClient, almmFactoryAbi, almmPositionManagerAbi, 
 import { ArrowDownUp, ArrowLeftRight, BarChart3, ChevronDown, CircleHelp, Clock3, Droplets, ExternalLink, Globe2, LayoutGrid, LockKeyhole, Menu, Settings2, ShieldCheck, Wallet, X } from 'lucide-react';
 import { READY_TOKEN_ADDRESS, GIWA_WETH_ADDRESS, TOKEN_REGISTRY } from './tokenRegistry';
 
-type Eip1193Provider = { request: (args: { method: string; params?: unknown[] }) => Promise<unknown>; on?: (event: string, cb: (...args: unknown[]) => void) => void; removeListener?: (event: string, cb: (...args: unknown[]) => void) => void };
-declare global { interface Window { ethereum?: Eip1193Provider } }
+type Eip1193Provider = {
+  request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
+  on?: (event: string, cb: (...args: unknown[]) => void) => void;
+  removeListener?: (event: string, cb: (...args: unknown[]) => void) => void;
+  providers?: Eip1193Provider[];
+  isOkxWallet?: boolean;
+  isOKEx?: boolean;
+  isMetaMask?: boolean;
+  isRabby?: boolean;
+  isTrust?: boolean;
+};
+declare global {
+  interface Window {
+    ethereum?: Eip1193Provider;
+    okxwallet?: Eip1193Provider;
+    rabby?: Eip1193Provider;
+  }
+}
+let activeWalletProvider: Eip1193Provider | undefined;
+function getWalletProvider(): Eip1193Provider | undefined {
+  const ethereum = window.ethereum;
+  const candidates = [
+    window.okxwallet,
+    ...(ethereum?.providers ?? []),
+    window.rabby,
+    ethereum,
+  ].filter((provider, index, all): provider is Eip1193Provider =>
+    Boolean(provider) && all.indexOf(provider) === index,
+  );
+  return activeWalletProvider
+    ?? candidates.find(provider => provider.isOkxWallet || provider.isOKEx)
+    ?? candidates.find(provider => provider.isRabby)
+    ?? candidates.find(provider => provider.isMetaMask)
+    ?? candidates[0];
+}
 const GIWA_TESTNET_CHAIN_ID = 91342;
 const GIWA_TESTNET_HEX = `0x${GIWA_TESTNET_CHAIN_ID.toString(16)}`;
 const ammoraDeployment = giwaSepoliaAutoRouteDeployment;
@@ -96,16 +129,17 @@ export default function App() {
   const chainLabel = chainId === null ? 'Network not connected' : isTestnet ? 'GIWA Testnet' : `Unsupported network (${chainId})`;
 
   async function refreshWallet() {
-    if (!window.ethereum) { setAccount(''); setChainId(null); setNativeBalance('—'); return; }
+    const provider = getWalletProvider();
+    if (!provider) { setAccount(''); setChainId(null); setNativeBalance('—'); return; }
     try {
       const [accounts, chain] = await Promise.all([
-        window.ethereum.request({ method: 'eth_accounts' }) as Promise<string[]>,
-        window.ethereum.request({ method: 'eth_chainId' }) as Promise<string>,
+        provider.request({ method: 'eth_accounts' }) as Promise<string[]>,
+        provider.request({ method: 'eth_chainId' }) as Promise<string>,
       ]);
       setAccount(accounts[0] ?? '');
       setChainId(Number.parseInt(chain, 16));
       if (accounts[0] && Number.parseInt(chain, 16) === GIWA_TESTNET_CHAIN_ID) {
-        const rawBalance = await window.ethereum.request({ method: 'eth_getBalance', params: [accounts[0], 'latest'] }) as string;
+        const rawBalance = await provider.request({ method: 'eth_getBalance', params: [accounts[0], 'latest'] }) as string;
         setNativeBalance(`${Number(formatEther(BigInt(rawBalance))).toFixed(5)} ETH`);
       } else {
         setNativeBalance('—');
@@ -115,13 +149,14 @@ export default function App() {
 
   useEffect(() => {
     void refreshWallet();
+    const provider = getWalletProvider();
     const onAccounts = () => void refreshWallet();
     const onChain = () => void refreshWallet();
-    window.ethereum?.on?.('accountsChanged', onAccounts);
-    window.ethereum?.on?.('chainChanged', onChain);
+    provider?.on?.('accountsChanged', onAccounts);
+    provider?.on?.('chainChanged', onChain);
     return () => {
-      window.ethereum?.removeListener?.('accountsChanged', onAccounts);
-      window.ethereum?.removeListener?.('chainChanged', onChain);
+      provider?.removeListener?.('accountsChanged', onAccounts);
+      provider?.removeListener?.('chainChanged', onChain);
     };
   }, []);
 
@@ -153,11 +188,13 @@ export default function App() {
   }, [account, isTestnet, poolResult, quoteDirection]);
 
   async function connectWallet() {
-    if (!window.ethereum) { setNotice('No EVM wallet detected. Install MetaMask or another injected wallet.'); return; }
+    const provider = getWalletProvider();
+    if (!provider) { setNotice('Wallet tidak terdeteksi. Buka READY SWAP melalui browser yang mengaktifkan ekstensi OKX Wallet, atau gunakan browser wallet OKX.'); return; }
+    activeWalletProvider = provider;
     setConnecting(true);
     try {
-      const accounts = await window.ethereum.request({ method: 'eth_requestAccounts' }) as string[];
-      const chain = await window.ethereum.request({ method: 'eth_chainId' }) as string;
+      const accounts = await provider.request({ method: 'eth_requestAccounts' }) as string[];
+      const chain = await provider.request({ method: 'eth_chainId' }) as string;
       setAccount(accounts[0] ?? '');
       setChainId(Number.parseInt(chain, 16));
       await refreshWallet();
@@ -167,9 +204,10 @@ export default function App() {
   }
 
   async function requestTestnetSwitch() {
-    if (!window.ethereum) return;
+    const provider = getWalletProvider();
+    if (!provider) return;
     try {
-      await window.ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: GIWA_TESTNET_HEX }] });
+      await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: GIWA_TESTNET_HEX }] });
       await refreshWallet();
     } catch { setNotice('Could not switch automatically. Add GIWA Testnet using its official network details in your wallet, then reconnect.'); }
   }
@@ -288,11 +326,11 @@ export default function App() {
   async function createAlmmPool() {
     setMarketError('');
     setCreatedPoolTx('');
-    if (!account || !isTestnet || !window.ethereum) { setMarketError('Hubungkan wallet pada GIWA Sepolia sebelum membuat pool.'); return; }
+    if (!account || !isTestnet || !getWalletProvider()) { setMarketError('Hubungkan wallet pada GIWA Sepolia sebelum membuat pool.'); return; }
     if (!marketResult || marketResult.route !== 'no-existing-pool' || marketResult.issues.length > 0) { setMarketError('Jalankan Find market dan pastikan preflight factory tidak melaporkan masalah.'); return; }
     setCreatePoolLoading(true);
     try {
-      const [activeChain, activeAccounts] = await Promise.all([window.ethereum.request({ method: 'eth_chainId' }) as Promise<string>, window.ethereum.request({ method: 'eth_accounts' }) as Promise<string[]>]);
+      const [activeChain, activeAccounts] = await Promise.all([getWalletProvider()!.request({ method: 'eth_chainId' }) as Promise<string>, getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>]);
       if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID || activeAccounts[0]?.toLowerCase() !== account.toLowerCase()) throw new Error('Wallet account atau network berubah. Sambungkan kembali ke GIWA Sepolia.');
       const baseToken = getAddress(marketBase);
       const quoteToken = getAddress(marketQuote);
@@ -303,7 +341,7 @@ export default function App() {
       const factory = new ALMMFactoryClient(giwaPublicClient, factoryAddress, ammoraClientOptions);
       const creation = await factory.planCreatePool({ baseToken, quoteToken, binStepBps: Number(marketBinStep), activeId: 0 });
       if (creation.predictedPool.toLowerCase() !== marketResult.predictedPool.toLowerCase()) throw new Error('Alamat prediksi pool berubah sejak preflight. Jalankan Find market lagi.');
-      const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(window.ethereum as never) });
+      const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(getWalletProvider()! as never) });
       const walletAccount = getAddress(account);
       await giwaPublicClient.call({ account: walletAccount, to: creation.transaction.to, data: creation.transaction.data });
       const hash = await wallet.sendTransaction({ account: walletAccount, chain: giwaPublicClient.chain, to: creation.transaction.to, data: creation.transaction.data });
@@ -322,13 +360,13 @@ export default function App() {
   async function createAlmmPosition() {
     setMarketError('');
     setCreatedPosition(null);
-    if (!account || !isTestnet || !window.ethereum || !isAddress(poolAddress)) { setMarketError('Hubungkan wallet GIWA Sepolia dan pastikan alamat pool tersedia.'); return; }
+    if (!account || !isTestnet || !getWalletProvider() || !isAddress(poolAddress)) { setMarketError('Hubungkan wallet GIWA Sepolia dan pastikan alamat pool tersedia.'); return; }
     if (!/^\d+(\.\d+)?$/.test(positionBaseAmount) || !/^\d+(\.\d+)?$/.test(positionQuoteAmount) || (Number(positionBaseAmount) <= 0 && Number(positionQuoteAmount) <= 0)) { setMarketError('Masukkan jumlah Base dan/atau Quote yang valid.'); return; }
     const width = Number(positionWidth);
     if (!Number.isInteger(width) || width < 1 || width > 32) { setMarketError('Lebar posisi harus bilangan bulat 1–32 bin.'); return; }
     setCreatePositionLoading(true);
     try {
-      const [activeChain, activeAccounts] = await Promise.all([window.ethereum.request({ method: 'eth_chainId' }) as Promise<string>, window.ethereum.request({ method: 'eth_accounts' }) as Promise<string[]>]);
+      const [activeChain, activeAccounts] = await Promise.all([getWalletProvider()!.request({ method: 'eth_chainId' }) as Promise<string>, getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>]);
       if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID || activeAccounts[0]?.toLowerCase() !== account.toLowerCase()) throw new Error('Wallet account atau network berubah. Sambungkan kembali ke GIWA Sepolia.');
       const pool = getAddress(poolAddress);
       const contracts = ammoraDeployment.contracts.liquidityMarketMaker;
@@ -355,7 +393,7 @@ export default function App() {
         recipient: getAddress(account),
         deadline: BigInt(Math.floor(Date.now() / 1000) + 600),
       });
-      const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(window.ethereum as never) });
+      const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(getWalletProvider()! as never) });
       const walletAccount = getAddress(account);
       for (const requirement of plan.approvalRequirements) {
         const allowance = await giwaPublicClient.readContract({ address: requirement.token, abi: erc20Abi, functionName: 'allowance', args: [walletAccount, requirement.spender] });
@@ -382,12 +420,12 @@ export default function App() {
   async function addLiquidityToPosition() {
     setMarketError('');
     setTopUpTx('');
-    if (!account || !isTestnet || !window.ethereum || !isAddress(poolAddress)) { setMarketError('Hubungkan wallet GIWA Sepolia dan periksa alamat pool.'); return; }
+    if (!account || !isTestnet || !getWalletProvider() || !isAddress(poolAddress)) { setMarketError('Hubungkan wallet GIWA Sepolia dan periksa alamat pool.'); return; }
     if (!/^\d+$/.test(topUpTokenId) || BigInt(topUpTokenId || '0') <= 0n) { setMarketError('Masukkan ID NFT posisi yang valid.'); return; }
     if (!/^\d+(\.\d+)?$/.test(topUpBaseAmount) || !/^\d+(\.\d+)?$/.test(topUpQuoteAmount) || (Number(topUpBaseAmount) <= 0 && Number(topUpQuoteAmount) <= 0)) { setMarketError('Masukkan jumlah Base dan/atau Quote yang valid.'); return; }
     setTopUpLoading(true);
     try {
-      const [activeChain, activeAccounts] = await Promise.all([window.ethereum.request({ method: 'eth_chainId' }) as Promise<string>, window.ethereum.request({ method: 'eth_accounts' }) as Promise<string[]>]);
+      const [activeChain, activeAccounts] = await Promise.all([getWalletProvider()!.request({ method: 'eth_chainId' }) as Promise<string>, getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>]);
       if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID || activeAccounts[0]?.toLowerCase() !== account.toLowerCase()) throw new Error('Wallet account atau network berubah. Sambungkan kembali ke GIWA Sepolia.');
       const pool = getAddress(poolAddress);
       const contracts = ammoraDeployment.contracts.liquidityMarketMaker;
@@ -422,7 +460,7 @@ export default function App() {
         shareSlippageBps: 100,
         deadline: BigInt(Math.floor(Date.now() / 1000) + 600),
       });
-      const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(window.ethereum as never) });
+      const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(getWalletProvider()! as never) });
       for (const requirement of plan.approvalRequirements) {
         const allowance = await giwaPublicClient.readContract({ address: requirement.token, abi: erc20Abi, functionName: 'allowance', args: [walletAccount, requirement.spender] });
         if (allowance < requirement.amount) {
@@ -503,15 +541,15 @@ export default function App() {
   async function withdrawAlmmLiquidity() {
     setLpError('');
     setWithdrawTx('');
-    if (!account || !isTestnet || !window.ethereum) { setLpError('Hubungkan wallet pada GIWA Sepolia terlebih dahulu.'); return; }
+    if (!account || !isTestnet || !getWalletProvider()) { setLpError('Hubungkan wallet pada GIWA Sepolia terlebih dahulu.'); return; }
     if (!/^\\d+$/.test(withdrawTokenId) || BigInt(withdrawTokenId || '0') <= 0n) { setLpError('Masukkan ID NFT posisi yang valid.'); return; }
     const sharePercent = Number(withdrawSharePercent);
     if (!Number.isFinite(sharePercent) || sharePercent <= 0 || sharePercent > 100) { setLpError('Persentase penarikan harus di atas 0% dan maksimal 100%.'); return; }
     setWithdrawLoading(true);
     try {
       const [activeChain, activeAccounts] = await Promise.all([
-        window.ethereum.request({ method: 'eth_chainId' }) as Promise<string>,
-        window.ethereum.request({ method: 'eth_accounts' }) as Promise<string[]>,
+        getWalletProvider()!.request({ method: 'eth_chainId' }) as Promise<string>,
+        getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>,
       ]);
       if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID || activeAccounts[0]?.toLowerCase() !== account.toLowerCase()) {
         throw new Error('Wallet account atau network berubah. Sambungkan kembali ke GIWA Sepolia.');
@@ -538,7 +576,7 @@ export default function App() {
         deadline: BigInt(Math.floor(Date.now() / 1000) + 600),
       });
       if (!plan.transactions.length) throw new Error('SDK tidak menghasilkan transaksi penarikan. Tidak ada transaksi yang dikirim.');
-      const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(window.ethereum as never) });
+      const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(getWalletProvider()! as never) });
       for (const transaction of plan.transactions) {
         await giwaPublicClient.call({
           account: walletAccount,
@@ -566,7 +604,7 @@ export default function App() {
 
   async function wrapEthForSwap() {
     setQuoteError('');
-    if (!account || !isTestnet || !window.ethereum || !poolResult
+    if (!account || !isTestnet || !getWalletProvider() || !poolResult
       || poolResult.baseToken.toLowerCase() !== GIWA_WETH_ADDRESS.toLowerCase()
       || quoteDirection !== 'base-to-quote') {
       setQuoteError('Wrap ETH hanya tersedia untuk input WETH pada pasangan WETH/READY yang telah diperiksa.');
@@ -579,8 +617,8 @@ export default function App() {
     setSwapActionLoading(true);
     try {
       const [activeChain, activeAccounts] = await Promise.all([
-        window.ethereum.request({ method: 'eth_chainId' }) as Promise<string>,
-        window.ethereum.request({ method: 'eth_accounts' }) as Promise<string[]>,
+        getWalletProvider()!.request({ method: 'eth_chainId' }) as Promise<string>,
+        getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>,
       ]);
       if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID
         || activeAccounts[0]?.toLowerCase() !== account.toLowerCase()) {
@@ -598,7 +636,7 @@ export default function App() {
       const amount = parseUnits(fromAmount, decimals);
       const nativeBalanceWei = await giwaPublicClient.getBalance({ address: getAddress(account) });
       if (nativeBalanceWei < amount) throw new Error('Saldo ETH tidak cukup untuk jumlah wrap ini, belum termasuk gas.');
-      const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(window.ethereum as never) });
+      const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(getWalletProvider()! as never) });
       const hash = await wallet.writeContract({
         account: getAddress(account),
         chain: giwaPublicClient.chain,
@@ -689,15 +727,15 @@ export default function App() {
 
   async function executeSwap() {
     setQuoteError('');
-    if (!swapReview || !account || !isTestnet || !window.ethereum) {
+    if (!swapReview || !account || !isTestnet || !getWalletProvider()) {
       setQuoteError('Review swap belum tersedia atau wallet bukan GIWA Sepolia.');
       return;
     }
     setSwapActionLoading(true);
     try {
       const [activeChain, activeAccounts] = await Promise.all([
-        window.ethereum.request({ method: 'eth_chainId' }) as Promise<string>,
-        window.ethereum.request({ method: 'eth_accounts' }) as Promise<string[]>,
+        getWalletProvider()!.request({ method: 'eth_chainId' }) as Promise<string>,
+        getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>,
       ]);
       if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID
         || activeAccounts[0]?.toLowerCase() !== account.toLowerCase()) {
@@ -739,7 +777,7 @@ export default function App() {
         setSwapReview(null);
         throw new Error('Harga, minimum output, atau approval berubah. Siapkan ulang quote dan periksa detail terbaru.');
       }
-      const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(window.ethereum as never) });
+      const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(getWalletProvider()! as never) });
       const walletAccount = getAddress(account);
       const outputToken = getAddress(swapReview.outputToken);
       const outputBalanceBefore = await giwaPublicClient.readContract({
@@ -766,8 +804,8 @@ export default function App() {
         }
       }
       const [chainBeforeSwap, accountsBeforeSwap] = await Promise.all([
-        window.ethereum.request({ method: 'eth_chainId' }) as Promise<string>,
-        window.ethereum.request({ method: 'eth_accounts' }) as Promise<string[]>,
+        getWalletProvider()!.request({ method: 'eth_chainId' }) as Promise<string>,
+        getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>,
       ]);
       if (Number.parseInt(chainBeforeSwap, 16) !== GIWA_TESTNET_CHAIN_ID
         || accountsBeforeSwap[0]?.toLowerCase() !== account.toLowerCase()) {
