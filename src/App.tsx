@@ -368,6 +368,13 @@ export default function App() {
       const token = getAddress(READY_TOKEN_ADDRESS);
       const caller = getAddress(account);
       const amount = BigInt(readyProbeAmountRaw.trim());
+      const [supported, ownerConfigured, currentPolicy] = await Promise.all([
+        giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: ammoraRegistryAbi, functionName: 'isPoolTokenSupported', args: [token] }),
+        giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: readyRegistrationAbi, functionName: 'ownerPolicyConfigured', args: [token] }),
+        giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: readyRegistrationAbi, functionName: 'policy', args: [token] }),
+      ]);
+      if (supported) { setNotice('READY sudah didukung Registry. Approval tambahan tidak diperlukan.'); return; }
+      if (ownerConfigured || Number(currentPolicy[0]) !== 0) throw new Error('READY memiliki policy khusus; approval registrasi standar diblokir.');
       const balance = await giwaPublicClient.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [caller] });
       if (balance < amount) throw new Error('Saldo READY tidak cukup untuk jumlah probe yang dipilih.');
       const allowance = await giwaPublicClient.readContract({ address: token, abi: erc20Abi, functionName: 'allowance', args: [caller, ammoraRegistryAddress] });
