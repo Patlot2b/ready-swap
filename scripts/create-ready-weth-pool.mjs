@@ -16,6 +16,7 @@ import {
   almmFactoryAbi,
   createAmmoraDeploymentSource,
   giwaSepoliaAutoRouteDeployment,
+  giwaSepoliaAutoRoutePoolProfiles,
 } from '@ammora-protocol/sdk';
 import {
   createPublicClient,
@@ -54,7 +55,7 @@ const chain = defineChain({
 const publicClient = createPublicClient({ chain, transport: http(RPC_URL, { retryCount: 0 }) });
 const clientOptions = {
   deploymentSource: createAmmoraDeploymentSource([deployment]),
-  factoryProfiles: (await import('@ammora-protocol/sdk')).giwaSepoliaAutoRoutePoolProfiles,
+  factoryProfiles: giwaSepoliaAutoRoutePoolProfiles,
 };
 
 function assertAddress(value, label) {
