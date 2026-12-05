@@ -371,6 +371,11 @@ export default function App() {
       if (transactions.length !== 1) throw new Error('SDK meminta lebih dari satu approval. Periksa/reset allowance secara terpisah; tidak ada transaksi dikirim.');
       const tx = transactions[0]!;
       const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(getWalletProvider()! as never) });
+      const [activeChain, activeAccounts] = await Promise.all([
+        getWalletProvider()!.request({ method: 'eth_chainId' }) as Promise<string>,
+        getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>,
+      ]);
+      if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID || activeAccounts[0]?.toLowerCase() !== caller.toLowerCase()) throw new Error('Wallet account atau jaringan berubah. Sambungkan kembali sebelum approval.');
       await giwaPublicClient.call({ account: caller, to: tx.to, data: tx.data, value: tx.value ?? 0n });
       const hash = await wallet.sendTransaction({ account: caller, chain: giwaPublicClient.chain, to: tx.to, data: tx.data, value: tx.value ?? 0n });
       setReadyRegistrationTx(hash);
@@ -409,6 +414,11 @@ export default function App() {
       if (allowance < amount) throw new Error('Approval READY ke Registry belum mencukupi. Jalankan Approve READY terlebih dahulu.');
       const transaction = { to: ammoraRegistryAddress, ...buildRegisterStandardToken(token, amount), value: 0n };
       const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(getWalletProvider()! as never) });
+      const [activeChain, activeAccounts] = await Promise.all([
+        getWalletProvider()!.request({ method: 'eth_chainId' }) as Promise<string>,
+        getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>,
+      ]);
+      if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID || activeAccounts[0]?.toLowerCase() !== caller.toLowerCase()) throw new Error('Wallet account atau jaringan berubah. Sambungkan kembali sebelum registrasi.');
       await giwaPublicClient.call({ account: caller, to: transaction.to, data: transaction.data, value: transaction.value });
       const hash = await wallet.sendTransaction({ account: caller, chain: giwaPublicClient.chain, to: transaction.to, data: transaction.data, value: transaction.value });
       setReadyRegistrationTx(hash);
