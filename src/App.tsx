@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPublicClient, createWalletClient, custom, defineChain, erc20Abi, formatEther, formatUnits, getAddress, http, isAddress, parseAbi, parseEventLogs, parseUnits, zeroAddress } from 'viem';
 import { ALMMClient, ALMMFactoryClient, almmFactoryAbi, almmPositionManagerAbi, buildRegisterStandardToken, getALMMBinIdFromPriceX128, planERC20Approvals, minOutFromSlippage } from '@ammora-protocol/sdk';
-import { ArrowDownUp, ArrowLeftRight, ChevronDown, CircleHelp, Clock3, Compass, Droplets, ExternalLink, Globe2, LayoutGrid, LockKeyhole, PieChart, Search, Settings2, ShieldCheck, Wallet, X } from 'lucide-react';
+import { ArrowDownUp, ArrowLeftRight, BarChart3, ChevronDown, CircleHelp, Clock3, Compass, Droplets, ExternalLink, Globe2, LayoutGrid, LockKeyhole, PieChart, Search, Settings2, ShieldCheck, Wallet, X } from 'lucide-react';
 import { READY_TOKEN_ADDRESS, GIWA_WETH_ADDRESS, TOKEN_REGISTRY } from './tokenRegistry';
 import { ammoraClientOptions, ammoraDeployment, ammoraRegistryAddress } from './ammoraDeployment';
 
