@@ -108,7 +108,7 @@ async function main() {
     throw new Error(`Unexpected tAMM decimals: expected ${TOKEN_DECIMALS_REFERENCE}, received ${decimals}`);
   }
 
-  if (status === 1n) {
+  if (status === 1) {
     const buyInput = parseUnits('0.001', 18);
     const sellInput = parseUnits('1', decimals);
     const [buyQuote, sellQuote] = await Promise.all([
@@ -126,7 +126,7 @@ async function main() {
       buy: { inputWETH: '0.001', outputTAMMRaw: buyQuote[0].amountOut.toString(), outputTAMM: formatUnits(buyQuote[0].amountOut, decimals), feeRaw: buyQuote[1].toString() },
       sell: { inputTAMM: '1', outputWETHRaw: sellQuote[0].amountOut.toString(), outputWETH: formatUnits(sellQuote[0].amountOut, 18), feeRaw: sellQuote[1].toString() },
     };
-  } else if (status === 3n && canonicalPool.toLowerCase() !== zeroAddress.toLowerCase()) {
+  } else if (status === 3 && canonicalPool.toLowerCase() !== zeroAddress.toLowerCase()) {
     await codeExists(canonicalPool, 'canonical pool');
     const buyInput = parseUnits('0.001', 18);
     const sellInput = parseUnits('1', decimals);
@@ -140,7 +140,7 @@ async function main() {
       sell: { inputTAMM: '1', outputWETHRaw: sellQuote.toString(), outputWETH: formatUnits(sellQuote, 18) },
     };
   } else {
-    result.blockReason = status === 3n
+    result.blockReason = status === 3
       ? 'Curve is marked migrated but canonicalPool is zero.'
       : `Curve status ${status.toString()} is not tradable; only status 1 (active) or status 3 with a nonzero canonicalPool is accepted.`;
   }
