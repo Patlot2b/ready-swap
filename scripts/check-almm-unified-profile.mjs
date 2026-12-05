@@ -12,7 +12,6 @@ import {
   http,
   keccak256,
   parseAbi,
-  type Address,
 } from 'viem';
 import { giwaSepoliaAutoRouteDeployment } from '@ammora-protocol/sdk';
 
@@ -82,7 +81,7 @@ async function main() {
   ];
   const tokenResults = [];
   for (const item of tokens) {
-    const address = getAddress(item.address) as Address;
+    const address = getAddress(item.address);
     const code = await client.getBytecode({ address });
     if (!code || code === '0x') {
       tokenResults.push({ requestedSymbol: item.symbol, address, status: 'NO_CONTRACT_BYTECODE' });
