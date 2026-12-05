@@ -116,3 +116,10 @@ The frontend now includes: (a) ERC-20 bytecode and metadata checks before ALMM f
 - CI read-only preflight now includes USDCR metadata and policy reads. A passing build is not token admission. Do not register, approve, create pools, seed liquidity or enable trading until the source review confirms exact-transfer behavior and no blocking owner policy, and the on-chain `isPoolTokenSupported` result is checked.
 - If the policy is unclassified and no owner override exists, follow the documented exact-transfer registration probe with a small reviewed amount. This requires a separate user-approved wallet transaction; CI never submits it.
 - USDCR's UI reference price of $1 is not a peg guarantee and must not be inferred from the pool's own spot price.
+
+
+### USDCR source review result (2026-12-05)
+
+The read-only Blockscout inspection returned verified source metadata for USDCR, but `is_fully_verified` was false. The published source has exact, fee-free ERC-20 transfer/transferFrom behavior and 6 decimals, but its `mint(address,uint256)` function is **public and has no access control**. The constructor initially assigns 100,000,000 tokens to the deployer; that is not a fixed maximum supply because any account can call `mint` and increase supply at any time. The token therefore does not satisfy the previously intended fixed 100-million supply assumption and cannot be treated as a reliable $1 stablecoin or reserve-backed asset based on this contract alone.
+
+The live unified Registry read at block `43128283` returned policy tuple `[0,false,false,false]`, `ownerPolicyConfigured=false`, and `isPoolTokenSupported=false` for USDCR. Keep the token `enabled: false` / `status: 'planned'`; do not attempt the permissionless exact-transfer registration probe, create a USDCR pool, seed liquidity, or present the asset as maintaining a $1 peg. Exact-transfer behavior alone does not mitigate unrestricted inflation. Reconsider only after a separately reviewed token with enforceable mint controls/capped supply and an appropriate reserve/redemption design is available. No wallet transaction was sent during this review.
