@@ -123,8 +123,10 @@ The reference's route rule is: status 1 quotes against the curve; status 3 requi
 A diagnostic has been added at `scripts/check-legacy-tamm.mjs`:
 
 ```bash
-node scripts/check-legacy-tamm.mjs
+TAMM_WALLET_ADDRESS=0xYourWalletAddress node scripts/check-legacy-tamm.mjs
 ```
+
+Set `TAMM_WALLET_ADDRESS` to opt into read-only `balanceOf(wallet)` and `allowance(wallet, router)` reads. The script reports raw and human-readable values and marks wallet-level sell simulation as blocked when the balance or allowance is zero. It does not alter state or use a state override; a nonzero allowance is only a prerequisite, not proof that router-level SELL execution succeeds.
 
 It checks chain ID, bytecode presence, tAMM symbol/decimals, curve status, canonical pool, and sample read-only buy/sell quotes for the applicable route. It never creates a wallet, signs, approves, registers a token, creates a pool, or broadcasts a transaction. An RPC error or failed quote is a blocked result, not permission to trade.
 
