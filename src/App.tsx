@@ -1015,7 +1015,7 @@ export default function App() {
       setQuoteError('ETH wrapping is only available for WETH input on an inspected WETH/READY pair.');
       return;
     }
-    if (!/^\d+(\\.\d+)?$/.test(fromAmount) || Number(fromAmount) <= 0) {
+    if (!/^\d+(\.\d+)?$/.test(fromAmount) || Number(fromAmount) <= 0) {
       setQuoteError('Enter a valid ETH amount to wrap.');
       return;
     }
@@ -1070,7 +1070,7 @@ export default function App() {
     setSwapTxHash('');
     if (!account || !isTestnet) { setQuoteError('Connect your wallet to GIWA Sepolia first.'); return; }
     if (!poolResult || !isAddress(poolAddress)) { setQuoteError('Find and inspect an ALMM pool in the Pools tab first.'); return; }
-    if (!/^\d+(\\.\d+)?$/.test(fromAmount) || Number(fromAmount) <= 0) { setQuoteError('Enter a valid token amount.'); return; }
+    if (!/^\d+(\.\d+)?$/.test(fromAmount) || Number(fromAmount) <= 0) { setQuoteError('Enter a valid token amount.'); return; }
     setSwapActionLoading(true);
     try {
       const pool = getAddress(poolAddress);
