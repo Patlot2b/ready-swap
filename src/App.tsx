@@ -57,6 +57,7 @@ const ammoraRegistryAbi = parseAbi([
 const readyRegistrationAbi = parseAbi([
   'event StandardTokenRegistered(address indexed token,address indexed prover,uint256 probeAmount)',
   'function policy(address) view returns (uint8,bool,bool,bool)',
+  'function ownerPolicyConfigured(address) view returns (bool)',
 ]);
 async function readAmmoraTokenPolicy(baseToken: `0x${string}`, quoteToken: `0x${string}`) {
   const [baseSupported, quoteSupported] = await Promise.all([
@@ -354,7 +355,7 @@ export default function App() {
     setMarketError('');
     setReadyRegistrationTx('');
     if (!account || !isTestnet || !getWalletProvider()) { setMarketError('Hubungkan wallet pada GIWA Sepolia sebelum approval Registry.'); return; }
-    if (!/^[1-9]\\d*$/.test(readyProbeAmountRaw.trim())) { setMarketError('Probe READY harus bilangan raw positif.'); return; }
+    if (!/^[1-9]\d*$/.test(readyProbeAmountRaw.trim())) { setMarketError('Probe READY harus bilangan raw positif.'); return; }
     setReadyRegistrationLoading('approve');
     try {
       const token = getAddress(READY_TOKEN_ADDRESS);
@@ -389,14 +390,19 @@ export default function App() {
     setMarketError('');
     setReadyRegistrationTx('');
     if (!account || !isTestnet || !getWalletProvider()) { setMarketError('Hubungkan wallet pada GIWA Sepolia sebelum registrasi READY.'); return; }
-    if (!/^[1-9]\\d*$/.test(readyProbeAmountRaw.trim())) { setMarketError('Probe READY harus bilangan raw positif.'); return; }
+    if (!/^[1-9]\d*$/.test(readyProbeAmountRaw.trim())) { setMarketError('Probe READY harus bilangan raw positif.'); return; }
     setReadyRegistrationLoading('register');
     try {
       const token = getAddress(READY_TOKEN_ADDRESS);
       const caller = getAddress(account);
       const amount = BigInt(readyProbeAmountRaw.trim());
-      const supported = await giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: ammoraRegistryAbi, functionName: 'isPoolTokenSupported', args: [token] });
+      const [supported, ownerConfigured, currentPolicy] = await Promise.all([
+        giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: ammoraRegistryAbi, functionName: 'isPoolTokenSupported', args: [token] }),
+        giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: readyRegistrationAbi, functionName: 'ownerPolicyConfigured', args: [token] }),
+        giwaPublicClient.readContract({ address: ammoraRegistryAddress, abi: readyRegistrationAbi, functionName: 'policy', args: [token] }),
+      ]);
       if (supported) { setNotice('READY sudah didukung Registry. Tidak perlu registrasi ulang.'); return; }
+      if (ownerConfigured || Number(currentPolicy[0]) !== 0) throw new Error('READY sudah memiliki klasifikasi/policy khusus. Registrasi standar diblokir agar policy tidak tertimpa.');
       const balance = await giwaPublicClient.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [caller] });
       if (balance < amount) throw new Error('Saldo READY tidak cukup untuk jumlah probe yang dipilih.');
       const allowance = await giwaPublicClient.readContract({ address: token, abi: erc20Abi, functionName: 'allowance', args: [caller, ammoraRegistryAddress] });
@@ -670,7 +676,7 @@ export default function App() {
     setLpError('');
     setWithdrawTx('');
     if (!account || !isTestnet || !getWalletProvider()) { setLpError('Hubungkan wallet pada GIWA Sepolia terlebih dahulu.'); return; }
-    if (!/^\\d+$/.test(withdrawTokenId) || BigInt(withdrawTokenId || '0') <= 0n) { setLpError('Masukkan ID NFT posisi yang valid.'); return; }
+    if (!/^\d+$/.test(withdrawTokenId) || BigInt(withdrawTokenId || '0') <= 0n) { setLpError('Masukkan ID NFT posisi yang valid.'); return; }
     const sharePercent = Number(withdrawSharePercent);
     if (!Number.isFinite(sharePercent) || sharePercent <= 0 || sharePercent > 100) { setLpError('Persentase penarikan harus di atas 0% dan maksimal 100%.'); return; }
     setWithdrawLoading(true);
@@ -738,7 +744,7 @@ export default function App() {
       setQuoteError('Wrap ETH hanya tersedia untuk input WETH pada pasangan WETH/READY yang telah diperiksa.');
       return;
     }
-    if (!/^\\d+(\\.\\d+)?$/.test(fromAmount) || Number(fromAmount) <= 0) {
+    if (!/^\d+(\\.\d+)?$/.test(fromAmount) || Number(fromAmount) <= 0) {
       setQuoteError('Masukkan jumlah ETH yang valid untuk dibungkus.');
       return;
     }
@@ -793,7 +799,7 @@ export default function App() {
     setSwapTxHash('');
     if (!account || !isTestnet) { setQuoteError('Hubungkan wallet di GIWA Sepolia terlebih dahulu.'); return; }
     if (!poolResult || !isAddress(poolAddress)) { setQuoteError('Temukan dan periksa pool ALMM terlebih dahulu melalui tab Pools.'); return; }
-    if (!/^\\d+(\\.\\d+)?$/.test(fromAmount) || Number(fromAmount) <= 0) { setQuoteError('Masukkan jumlah token yang valid.'); return; }
+    if (!/^\d+(\\.\d+)?$/.test(fromAmount) || Number(fromAmount) <= 0) { setQuoteError('Masukkan jumlah token yang valid.'); return; }
     setSwapActionLoading(true);
     try {
       const pool = getAddress(poolAddress);
