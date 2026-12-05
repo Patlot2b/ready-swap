@@ -241,7 +241,7 @@ export default function App() {
     let cancelled = false;
     const amountText = fromAmount.trim();
     if (!account || !isTestnet || !poolResult || !isAddress(poolAddress)
-      || !/^\\d+(\\.\\d+)?$/.test(amountText) || Number(amountText) <= 0) {
+      || !/^\d+(\.\d+)?$/.test(amountText) || Number(amountText) <= 0) {
       setSwapQuotePreview('');
       setSwapQuotePreviewStatus('');
       return;
