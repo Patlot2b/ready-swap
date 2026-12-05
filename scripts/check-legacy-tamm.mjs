@@ -1,0 +1,160 @@
+/**
+ * Read-only diagnostic for the legacy tAMM route on GIWA Sepolia.
+ *
+ * Reference implementation: https://github.com/wallechj/giwapad
+ * The addresses and ABI are third-party integration references, not an
+ * Ammora deployment attestation. This script checks live chain state but
+ * does not sign, approve, register, create pools, or submit transactions.
+ *
+ * Run: node scripts/check-legacy-tamm.mjs
+ */
+import {
+  createPublicClient,
+  defineChain,
+  formatUnits,
+  getAddress,
+  http,
+  parseUnits,
+  zeroAddress,
+} from 'viem';
+
+const CHAIN_ID = 91342;
+const RPC_URL = process.env.GIWA_RPC_URL || 'https://sepolia-rpc.giwa.io';
+const TOKEN = getAddress('0x10B3Cc2fc981277Ada576891CF649D0ABA768B06');
+const CURVE = getAddress('0x1FD82a1BeAff168BdeFC790EB0f1A50f7C53b978');
+const ROUTER = getAddress('0x4FC91b90087288520A7bB4aA7Ab5441bb4E9C496');
+const WETH = getAddress('0x4200000000000000000000000000000000000006');
+const TOKEN_DECIMALS_REFERENCE = 6;
+
+const curveAbi = [
+  { type: 'function', name: 'status', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint8' }] },
+  { type: 'function', name: 'canonicalPool', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
+  {
+    type: 'function',
+    name: 'quoteExactInput',
+    stateMutability: 'view',
+    inputs: [{ name: 'includedAmountIn', type: 'uint256' }, { name: 'baseForQuote', type: 'bool' }],
+    outputs: [
+      { name: 'result', type: 'tuple', components: [
+        { name: 'amountIn', type: 'uint256' },
+        { name: 'amountOut', type: 'uint256' },
+        { name: 'amountLeft', type: 'uint256' },
+        { name: 'nextSqrtPrice', type: 'uint128' },
+      ] },
+      { name: 'fee', type: 'uint256' },
+    ],
+  },
+];
+const poolAbi = [{
+  type: 'function',
+  name: 'quoteExactIn',
+  stateMutability: 'view',
+  inputs: [{ name: 'tokenIn', type: 'address' }, { name: 'amountIn', type: 'uint256' }],
+  outputs: [{ type: 'uint256' }],
+}];
+const erc20Abi = [
+  { type: 'function', name: 'symbol', stateMutability: 'view', inputs: [], outputs: [{ type: 'string' }] },
+  { type: 'function', name: 'decimals', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint8' }] },
+];
+
+const chain = defineChain({
+  id: CHAIN_ID,
+  name: 'GIWA Sepolia',
+  nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+  rpcUrls: { default: { http: [RPC_URL] } },
+});
+const client = createPublicClient({ chain, transport: http(RPC_URL, { retryCount: 0 }) });
+
+async function codeExists(address, label) {
+  const code = await client.getBytecode({ address });
+  if (!code || code === '0x') throw new Error(`${label} has no deployed bytecode at ${address}`);
+  return true;
+}
+
+async function main() {
+  const chainId = await client.getChainId();
+  if (chainId !== CHAIN_ID) throw new Error(`Wrong chain: expected ${CHAIN_ID}, received ${chainId}`);
+
+  await Promise.all([
+    codeExists(TOKEN, 'tAMM token'),
+    codeExists(CURVE, 'legacy curve'),
+    codeExists(ROUTER, 'legacy router'),
+    codeExists(WETH, 'GIWA WETH'),
+  ]);
+
+  const [symbol, decimals, status, canonicalPool] = await Promise.all([
+    client.readContract({ address: TOKEN, abi: erc20Abi, functionName: 'symbol' }),
+    client.readContract({ address: TOKEN, abi: erc20Abi, functionName: 'decimals' }),
+    client.readContract({ address: CURVE, abi: curveAbi, functionName: 'status' }),
+    client.readContract({ address: CURVE, abi: curveAbi, functionName: 'canonicalPool' }),
+  ]);
+
+  const result = {
+    chainId,
+    token: TOKEN,
+    symbol,
+    decimals,
+    expectedDecimals: TOKEN_DECIMALS_REFERENCE,
+    curve: CURVE,
+    router: ROUTER,
+    status: Number(status),
+    canonicalPool,
+    route: 'blocked',
+    readOnly: true,
+    transactionsSent: 0,
+  };
+
+  if (Number(decimals) !== TOKEN_DECIMALS_REFERENCE) {
+    throw new Error(`Unexpected tAMM decimals: expected ${TOKEN_DECIMALS_REFERENCE}, received ${decimals}`);
+  }
+
+  if (status === 1n) {
+    const buyInput = parseUnits('0.001', 18);
+    const sellInput = parseUnits('1', decimals);
+    const [buyQuote, sellQuote] = await Promise.all([
+      client.readContract({
+        address: CURVE, abi: curveAbi, functionName: 'quoteExactInput',
+        args: [buyInput, false],
+      }),
+      client.readContract({
+        address: CURVE, abi: curveAbi, functionName: 'quoteExactInput',
+        args: [sellInput, true],
+      }),
+    ]);
+    result.route = 'active-curve';
+    result.sampleQuotes = {
+      buy: { inputWETH: '0.001', outputTAMMRaw: buyQuote[0].amountOut.toString(), outputTAMM: formatUnits(buyQuote[0].amountOut, decimals), feeRaw: buyQuote[1].toString() },
+      sell: { inputTAMM: '1', outputWETHRaw: sellQuote[0].amountOut.toString(), outputWETH: formatUnits(sellQuote[0].amountOut, 18), feeRaw: sellQuote[1].toString() },
+    };
+  } else if (status === 3n && canonicalPool.toLowerCase() !== zeroAddress.toLowerCase()) {
+    await codeExists(canonicalPool, 'canonical pool');
+    const buyInput = parseUnits('0.001', 18);
+    const sellInput = parseUnits('1', decimals);
+    const [buyQuote, sellQuote] = await Promise.all([
+      client.readContract({ address: canonicalPool, abi: poolAbi, functionName: 'quoteExactIn', args: [WETH, buyInput] }),
+      client.readContract({ address: canonicalPool, abi: poolAbi, functionName: 'quoteExactIn', args: [TOKEN, sellInput] }),
+    ]);
+    result.route = 'migrated-canonical-pool';
+    result.sampleQuotes = {
+      buy: { inputWETH: '0.001', outputTAMMRaw: buyQuote.toString(), outputTAMM: formatUnits(buyQuote, decimals) },
+      sell: { inputTAMM: '1', outputWETHRaw: sellQuote.toString(), outputWETH: formatUnits(sellQuote, 18) },
+    };
+  } else {
+    result.blockReason = status === 3n
+      ? 'Curve is marked migrated but canonicalPool is zero.'
+      : `Curve status ${status.toString()} is not tradable; only status 1 (active) or status 3 with a nonzero canonicalPool is accepted.`;
+  }
+
+  console.log(JSON.stringify(result, null, 2));
+  if (result.route === 'blocked') process.exitCode = 2;
+}
+
+main().catch((error) => {
+  console.error(JSON.stringify({
+    route: 'blocked',
+    readOnly: true,
+    transactionsSent: 0,
+    error: error instanceof Error ? error.message : String(error),
+  }, null, 2));
+  process.exitCode = 1;
+});
