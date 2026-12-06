@@ -1107,7 +1107,7 @@ export default function App() {
       });
       if (plan.quote.amountInLeft > 0n) throw new Error('Pool liquidity is insufficient to fill the entire amount. The full swap was cancelled.');
       const minimumOut = minOutFromSlippage(plan.quote.amountOut, BigInt(slippageBps));
-      setSwapReview({
+      const review: SwapReview = {
         pool,
         inputToken: inputTokenAddress,
         outputToken: outputTokenAddress,
@@ -1122,7 +1122,9 @@ export default function App() {
           spender: item.spender,
           amount: item.amount.toString(),
         })),
-      });
+      };
+      setSwapReview(review);
+      await executeSwap(review);
     } catch (error) {
       setQuoteError(error instanceof Error ? error.message : 'Unable to prepare the swap.');
     } finally {
@@ -1130,9 +1132,10 @@ export default function App() {
     }
   }
 
-  async function executeSwap() {
+  async function executeSwap(reviewOverride?: SwapReview) {
+    const activeReview = reviewOverride ?? swapReview;
     setQuoteError('');
-    if (!swapReview || !account || !isTestnet || !getWalletProvider()) {
+    if (!activeReview || !account || !isTestnet || !getWalletProvider()) {
       setQuoteError('Swap review is unavailable or the wallet is not connected to GIWA Sepolia.');
       return;
     }
@@ -1146,7 +1149,7 @@ export default function App() {
         || activeAccounts[0]?.toLowerCase() !== account.toLowerCase()) {
         throw new Error('Wallet account atau network berubah. Sambungkan kembali ke GIWA Sepolia dan siapkan ulang swap.');
       }
-      const pool = getAddress(swapReview.pool);
+      const pool = getAddress(activeReview.pool);
       const contracts = ammoraDeployment.contracts.liquidityMarketMaker;
       const canonical = await giwaPublicClient.readContract({ address: contracts.factory, abi: almmFactoryAbi, functionName: 'isPool', args: [pool] });
       if (!canonical) throw new Error('The pool is no longer registered with the factory.');
@@ -1155,15 +1158,15 @@ export default function App() {
       await requireAmmoraTokenPolicy(livePoolState.baseToken, livePoolState.quoteToken);
       const expectedInputToken = quoteDirection === 'base-to-quote' ? livePoolState.baseToken : livePoolState.quoteToken;
       const expectedOutputToken = quoteDirection === 'base-to-quote' ? livePoolState.quoteToken : livePoolState.baseToken;
-      if (expectedInputToken.toLowerCase() !== swapReview.inputToken.toLowerCase()
-        || expectedOutputToken.toLowerCase() !== swapReview.outputToken.toLowerCase()) {
+      if (expectedInputToken.toLowerCase() !== activeReview.inputToken.toLowerCase()
+        || expectedOutputToken.toLowerCase() !== activeReview.outputToken.toLowerCase()) {
         setSwapReview(null);
         throw new Error('The pool token pair does not match the review. Swap cancelled; inspect the pool again and prepare a new quote.');
       }
       const baseForQuote = quoteDirection === 'base-to-quote';
       const slippageBps = Math.round(Number(slippage) * 100);
       const plan = await sdk.planSwapExactInput({
-        includedAmountIn: BigInt(swapReview.inputRaw),
+        includedAmountIn: BigInt(activeReview.inputRaw),
         baseForQuote,
         allowPartialFill: false,
         slippageBps,
@@ -1174,18 +1177,18 @@ export default function App() {
       const freshApprovals = plan.approvalRequirements.map((item) => ({
         token: item.token.toLowerCase(), spender: item.spender.toLowerCase(), amount: item.amount.toString(),
       }));
-      const reviewedApprovals = swapReview.approvals.map((item) => ({
+      const reviewedApprovals = activeReview.approvals.map((item) => ({
         token: item.token.toLowerCase(), spender: item.spender.toLowerCase(), amount: item.amount,
       }));
-      if (plan.quote.amountInLeft > 0n || plan.quote.amountOut.toString() !== swapReview.outputRaw
-        || freshMinimum.toString() !== swapReview.minimumRaw
+      if (plan.quote.amountInLeft > 0n || plan.quote.amountOut.toString() !== activeReview.outputRaw
+        || freshMinimum.toString() !== activeReview.minimumRaw
         || JSON.stringify(freshApprovals) !== JSON.stringify(reviewedApprovals)) {
         setSwapReview(null);
         throw new Error('The price, minimum output, or approval changed. Prepare a new quote and review the latest details.');
       }
       const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(getWalletProvider()! as never) });
       const walletAccount = getAddress(account);
-      const outputToken = getAddress(swapReview.outputToken);
+      const outputToken = getAddress(activeReview.outputToken);
       const outputBalanceBefore = await giwaPublicClient.readContract({
         address: outputToken, abi: erc20Abi, functionName: 'balanceOf', args: [walletAccount],
       });
@@ -1234,7 +1237,7 @@ export default function App() {
       const outputBalanceAfter = await giwaPublicClient.readContract({
         address: outputToken, abi: erc20Abi, functionName: 'balanceOf', args: [walletAccount],
       });
-      if (outputBalanceAfter - outputBalanceBefore < BigInt(swapReview.minimumRaw)) {
+      if (outputBalanceAfter - outputBalanceBefore < BigInt(activeReview.minimumRaw)) {
         throw new Error(`The receipt succeeded, but the output balance increase did not meet the reviewed minimum. Check transaction: ${hash}`);
       }
       setNotice(`Swap successful; output balance verified. Tx: ${hash}`);
@@ -1328,7 +1331,7 @@ export default function App() {
           <div className="amount-panel"><div className="amount-label"><span>You receive</span><span>Balance {outputTokenBalance}</span></div><div className="amount-row"><input value={swapReview?.output ?? (swapQuotePreview ? swapQuotePreview : '')} readOnly placeholder="0.0" aria-label="Estimated receive amount"/><button className="token-select muted" onClick={() => setNotice('The token pair is determined by the ALMM pool inspected in the Pools tab.')}><img className="swap-token-logo" src={swapOutputSymbol === 'USDCR' ? '/logos/usdcr-v2.svg' : `/logos/${swapOutputSymbol.toLowerCase()}.svg`} alt="" aria-hidden="true"/>{swapOutputSymbol}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Estimated amount</span><span>{swapReview ? 'Review prepared' : swapQuotePreviewStatus || 'Enter amount for estimate'}</span></div></div>
           {poolResult && poolResult.baseToken.toLowerCase() === GIWA_WETH_ADDRESS.toLowerCase() && quoteDirection === 'base-to-quote' && <button className="secondary-button" onClick={wrapEthForSwap} disabled={swapActionLoading || !account || !isTestnet}>{swapActionLoading ? 'Wrapping…' : 'Wrap ETH → WETH'}</button>}
           <div className="trade-details"><div><span>Price</span><b>—</b></div><div><span>Slippage tolerance</span><b>{slippage}%</b></div><div><span>Network fee</span><b>—</b></div><div><span>Route</span><b>Awaiting Ammora SDK</b></div></div>
-          <button className="primary-button" onClick={prepareSwap} disabled={swapActionLoading || !account || !isTestnet || !poolResult}>{swapActionLoading ? 'Preparing…' : 'READY SWAP'}</button>
+          <button className="primary-button" onClick={prepareSwap} disabled={swapActionLoading || !account || !isTestnet || !poolResult}>{swapActionLoading ? 'Approving & swapping…' : 'READY SWAP'}</button>
           {quoteError && <p className="pool-error" role="alert">{quoteError}</p>}
           {swapReview && <div className="market-result">
             <div><span>Pool</span><b>{shortAddress(swapReview.pool)}</b></div>
@@ -1336,7 +1339,6 @@ export default function App() {
             <div><span>Estimated output</span><b>{swapReview.output}</b></div>
             <div><span>Minimum received</span><b>{swapReview.minimum}</b></div>
             <div><span>Approval requirements</span><b>{swapReview.approvals.length ? swapReview.approvals.map(a => `${shortAddress(a.token)} → ${shortAddress(a.spender)} · ${a.amount}`).join('; ') : 'None'}</b></div>
-            <button className="primary-button" onClick={executeSwap} disabled={swapActionLoading}>{swapActionLoading ? 'Waiting for wallet…' : 'Approve & Swap'}</button>
           </div>}
           {swapTxHash && <p className="safety-note">Transaction: {swapTxHash}</p>}
           {account && !isTestnet && <button className="secondary-button" onClick={requestTestnetSwitch}>Switch wallet to GIWA Testnet</button>}
