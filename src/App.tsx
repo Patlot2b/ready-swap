@@ -1008,63 +1008,6 @@ export default function App() {
     } finally { setWithdrawLoading(false); }
   }
 
-  async function wrapEthForSwap() {
-    setQuoteError('');
-    if (!account || !isTestnet || !getWalletProvider() || !poolResult
-      || poolResult.baseToken.toLowerCase() !== GIWA_WETH_ADDRESS.toLowerCase()
-      || quoteDirection !== 'base-to-quote') {
-      setQuoteError('ETH wrapping is only available for WETH input on an inspected WETH/READY pair.');
-      return;
-    }
-    if (!/^\d+(\.\d+)?$/.test(fromAmount) || Number(fromAmount) <= 0) {
-      setQuoteError('Enter a valid ETH amount to wrap.');
-      return;
-    }
-    setSwapActionLoading(true);
-    try {
-      const [activeChain, activeAccounts] = await Promise.all([
-        getWalletProvider()!.request({ method: 'eth_chainId' }) as Promise<string>,
-        getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>,
-      ]);
-      if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID
-        || activeAccounts[0]?.toLowerCase() !== account.toLowerCase()) {
-        throw new Error('The wallet must remain on GIWA Sepolia with the same account.');
-      }
-      const weth = getAddress(GIWA_WETH_ADDRESS);
-      const [code, symbol, decimals] = await Promise.all([
-        giwaPublicClient.getBytecode({ address: weth }),
-        giwaPublicClient.readContract({ address: weth, abi: erc20Abi, functionName: 'symbol' }),
-        giwaPublicClient.readContract({ address: weth, abi: erc20Abi, functionName: 'decimals' }),
-      ]);
-      if (!code || code === '0x' || symbol !== 'WETH' || decimals !== poolResult.baseDecimals) {
-        throw new Error('The WETH contract does not match the inspected pool metadata. Wrapping was cancelled.');
-      }
-      const amount = parseUnits(fromAmount, decimals);
-      const nativeBalanceWei = await giwaPublicClient.getBalance({ address: getAddress(account) });
-      if (nativeBalanceWei < amount) throw new Error('Insufficient ETH balance for this wrap amount, excluding gas.');
-      const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(getWalletProvider()! as never) });
-      const hash = await wallet.writeContract({
-        account: getAddress(account),
-        chain: giwaPublicClient.chain,
-        address: weth,
-        abi: [{ type: 'function', name: 'deposit', stateMutability: 'payable', inputs: [], outputs: [] }],
-        functionName: 'deposit',
-        value: amount,
-      });
-      const receipt = await giwaPublicClient.waitForTransactionReceipt({ hash });
-      if (receipt.status !== 'success') throw new Error(`ETH wrapping failed: ${hash}`);
-      const wrappedBalance = await giwaPublicClient.readContract({
-        address: weth, abi: erc20Abi, functionName: 'balanceOf', args: [getAddress(account)],
-      });
-      setNotice(`ETH successfully wrapped. Current WETH balance: ${formatUnits(wrappedBalance, decimals)} WETH.`);
-      await refreshWallet();
-    } catch (error) {
-      setQuoteError(error instanceof Error ? error.message : 'ETH wrapping was cancelled or failed.');
-    } finally {
-      setSwapActionLoading(false);
-    }
-  }
-
   async function prepareSwap() {
     setQuoteError('');
     setSwapReview(null);
