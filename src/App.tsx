@@ -201,7 +201,7 @@ export default function App() {
   // is retained; these references satisfy noUnusedLocals without exposing
   // market creation controls on the Pools page.
   void [
-    nativeBalance,
+    nativeBalance, chainLabel,
     BarChart3, setMarketBase, setMarketQuote, setMarketBinStep, setMarketInitialPrice,
     marketLoading, marketError, createPoolLoading, createdPoolTx, setReadyProbeAmountRaw,
     readyRegistrationLoading, readyRegistrationTx, readyTokenSupported, readyWalletAllowance,
