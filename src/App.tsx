@@ -134,7 +134,6 @@ export default function App() {
   const [readyWalletAllowance, setReadyWalletAllowance] = useState<bigint | null>(null);
   const [positionBaseAmount, setPositionBaseAmount] = useState('');
   const [positionQuoteAmount, setPositionQuoteAmount] = useState('');
-  const [positionWidth, setPositionWidth] = useState('2');
   const [createPositionLoading, setCreatePositionLoading] = useState(false);
   const [createdPosition, setCreatedPosition] = useState<{ tokenId: string; tx: string } | null>(null);
   const [topUpTokenId, setTopUpTokenId] = useState('');
@@ -208,7 +207,7 @@ export default function App() {
     BarChart3, setMarketBase, setMarketQuote, setMarketBinStep, setMarketInitialPrice,
     marketLoading, marketError, createPoolLoading, createdPoolTx, setReadyProbeAmountRaw, marketActiveBinId,
     readyRegistrationLoading, readyRegistrationTx, readyTokenSupported, readyWalletAllowance,
-    setPositionBaseAmount, setPositionQuoteAmount, setPositionWidth, createPositionLoading, rangeLowerPercent, rangeUpperPercent, createFlowStep, setCreateFlowStep,
+    setPositionBaseAmount, setPositionQuoteAmount, createPositionLoading, rangeLowerPercent, rangeUpperPercent, createFlowStep, setCreateFlowStep,
     createdPosition, setTopUpTokenId, setTopUpBaseAmount, setTopUpQuoteAmount, topUpLoading,
     topUpTx, readyProbeAmountValue, discoverMarket, approveReadyRegistry, registerReadyToken,
     createAlmmPool, createAlmmPosition, addLiquidityToPosition,
