@@ -89,6 +89,14 @@ type SwapReview = {
 
 function shortAddress(value: string) { return `${value.slice(0, 6)}…${value.slice(-4)}`; }
 
+function formatPoolSpotPrice(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '—';
+  return new Intl.NumberFormat('en-US', {
+    maximumFractionDigits: value >= 1 ? 4 : 10,
+    minimumFractionDigits: value >= 1 ? 2 : 0,
+  }).format(value);
+}
+
 const LIQUIDITY_ADMIN_ADDRESSES = new Set([
   '0x1924bbe55dca0715d25f8e5c07528ecade8e725b',
   '0x4df840e837363ae6cc6f23dd9916ba25673af5c7',
@@ -119,7 +127,7 @@ export default function App() {
   const [notice, setNotice] = useState('Connect your wallet to get started on GIWA Testnet.');
   const [poolAddress, setPoolAddress] = useState('');
   const [poolLoading, setPoolLoading] = useState(false);
-  const [poolResult, setPoolResult] = useState<{ pair: string; binStep: string; activeBin: string; fee: string; status: string; baseToken: `0x${string}`; quoteToken: `0x${string}`; baseSymbol: string; quoteSymbol: string; baseDecimals: number; quoteDecimals: number; activeBaseReserve: string; activeQuoteReserve: string; activeBinShares: string } | null>(null);
+  const [poolResult, setPoolResult] = useState<{ pair: string; binStep: string; activeBin: string; fee: string; status: string; baseToken: `0x${string}`; quoteToken: `0x${string}`; baseSymbol: string; quoteSymbol: string; baseDecimals: number; quoteDecimals: number; activeBaseReserve: string; activeQuoteReserve: string; activeBinShares: string; spotPriceQuotePerBase: number; spotPriceBasePerQuote: number } | null>(null);
   const [poolError, setPoolError] = useState('');
   // Canonical ALMM order: GIWA WETH (0x42...) is below READY (0xcd...).
   const [marketBase, setMarketBase] = useState<string>(GIWA_WETH_ADDRESS);
@@ -476,6 +484,8 @@ export default function App() {
         activeBaseReserve: formatUnits(activeBaseRaw, baseDecimals),
         activeQuoteReserve: formatUnits(activeQuoteRaw, quoteDecimals),
         activeBinShares: activeSharesRaw.toString(),
+        spotPriceQuotePerBase: Math.pow(1 + state.binStepBps / 10_000, state.activeId) * Math.pow(10, baseDecimals - quoteDecimals),
+        spotPriceBasePerQuote: 1 / (Math.pow(1 + state.binStepBps / 10_000, state.activeId) * Math.pow(10, baseDecimals - quoteDecimals)),
       });
       setQuoteResult(null);
       setQuoteError('');
@@ -1288,6 +1298,7 @@ export default function App() {
             </div>
             <div className="pool-pair-info">
               <div className="pool-pair-title">{poolResult.baseSymbol}/{poolResult.quoteSymbol}<span className="pool-count-pill">Verified · {poolResult.binStep} bps</span></div>
+              <div className="pool-pair-subtitle">Price: 1 {poolResult.baseSymbol} = {formatPoolSpotPrice(poolResult.spotPriceQuotePerBase)} {poolResult.quoteSymbol}</div>
               <div className="pool-pair-subtitle">Active bin {poolResult.activeBin} · {poolResult.fee} · Pool {shortAddress(poolAddress)}</div>
               <div className="pool-pair-subtitle">Active-bin reserves: {poolResult.activeBaseReserve} {poolResult.baseSymbol} / {poolResult.activeQuoteReserve} {poolResult.quoteSymbol}</div>
               <div className="pool-pair-subtitle">Active-bin shares: {poolResult.activeBinShares}</div>
@@ -1299,6 +1310,8 @@ export default function App() {
             <div><span>Pool address</span><b>{poolAddress}</b></div>
             <div><span>Active Bin</span><b>{poolResult.activeBin}</b></div>
             <div><span>Bin Step</span><b>{poolResult.binStep} bps</b></div>
+            <div><span>Spot price</span><b>1 {poolResult.baseSymbol} = {formatPoolSpotPrice(poolResult.spotPriceQuotePerBase)} {poolResult.quoteSymbol}</b></div>
+            <div><span>Inverse price</span><b>1 {poolResult.quoteSymbol} = {formatPoolSpotPrice(poolResult.spotPriceBasePerQuote)} {poolResult.baseSymbol}</b></div>
             <div><span>Current fee</span><b>{poolResult.fee}</b></div>
             <div><span>WETH reserve in active bin</span><b>{poolResult.activeBaseReserve} {poolResult.baseSymbol}</b></div>
             <div><span>READY reserve in active bin</span><b>{poolResult.activeQuoteReserve} {poolResult.quoteSymbol}</b></div>
