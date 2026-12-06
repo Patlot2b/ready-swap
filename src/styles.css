@@ -214,3 +214,16 @@ body:has(.app-shell.theme-light){background:#f4f7fc}
 .theme-light .swap-card .icon-button{background:#edf3fb!important;border-color:#d4dfed!important;color:#52657d!important}
 .theme-light .swap-card .icon-button:hover{background:#e2ecf9!important;border-color:#b5c9e5!important;color:#294d7e!important}
 .theme-light .swap-card .primary-button:disabled{background:#e8eef7!important;border-color:#d1dceb!important;color:#8795a8!important}
+
+/* Create page remains visible to everyone, while liquidity controls are view-only for non-admin wallets. */
+.liquidity-access-notice{display:flex;align-items:flex-start;gap:12px;padding:14px 16px;margin:16px 0;border:1px solid #d7e2f2;border-radius:12px;background:#eef4fc;color:#315b91;text-align:left}
+.liquidity-access-notice>svg{flex:0 0 auto;margin-top:2px}
+.liquidity-access-notice span{display:flex;flex-direction:column;gap:4px}
+.liquidity-access-notice b{font-size:13px;color:#244b7e}
+.liquidity-access-notice small{font-size:12px;line-height:1.5;color:#627895}
+.theme-light .liquidity-access-notice{background:#eef5ff;border-color:#cbdcf2;color:#315b91}
+.theme-light .liquidity-access-notice b{color:#244b7e}
+.theme-light .liquidity-access-notice small{color:#627895}
+.theme-light .create-pool-panel .market-fields input:disabled,
+.theme-light .create-pool-panel .pool-token-picker-trigger:disabled{background:#f0f3f8!important;border-color:#e0e6ef!important;color:#8b98aa!important;opacity:1;cursor:not-allowed}
+.theme-light .create-pool-panel .pool-token-picker-trigger:disabled span{color:#a0aaba!important}
