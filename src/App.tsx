@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPublicClient, createWalletClient, custom, defineChain, erc20Abi, formatEther, formatUnits, getAddress, http, isAddress, parseAbi, parseEventLogs, parseUnits, zeroAddress } from 'viem';
 import { ALMMClient, ALMMFactoryClient, almmFactoryAbi, almmPositionManagerAbi, buildRegisterStandardToken, getALMMBinIdFromPriceX128, planERC20Approvals, minOutFromSlippage } from '@ammora-protocol/sdk';
-import { ArrowDownUp, ArrowLeftRight, BarChart3, ChevronDown, CircleHelp, Clock3, Compass, Droplets, Globe2, LayoutGrid, LockKeyhole, PieChart, Search, Settings2, ShieldCheck, Wallet, X } from 'lucide-react';
+import { ArrowDownUp, ArrowLeftRight, BarChart3, ChevronDown, CircleHelp, Clock3, Compass, Droplets, Globe2, LayoutGrid, LockKeyhole, Moon, PieChart, Search, Settings2, ShieldCheck, Sun, Wallet, X } from 'lucide-react';
 import { READY_TOKEN_ADDRESS, GIWA_WETH_ADDRESS, TOKEN_REGISTRY } from './tokenRegistry';
 import { ammoraClientOptions, ammoraDeployment, ammoraRegistryAddress } from './ammoraDeployment';
 
@@ -89,14 +89,21 @@ type SwapReview = {
 
 function shortAddress(value: string) { return `${value.slice(0, 6)}…${value.slice(-4)}`; }
 
+const LIQUIDITY_ADMIN_ADDRESSES = new Set([
+  '0x1924bbe55dca0715d25f8e5c07528ecade8e725b',
+  '0x4df840e837363ae6cc6f23dd9916ba25673af5c7',
+]);
+
 export default function App() {
   const [tab, setTab] = useState<Tab>('Explore');
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => { try { return window.localStorage.getItem('ready-swap-theme') === 'light' ? 'light' : 'dark'; } catch { return 'dark'; } });
   const [exploreSearch, setExploreSearch] = useState('');
   const [poolSearch, setPoolSearch] = useState('');
   const [poolSortDescending, setPoolSortDescending] = useState(true);
   const [tokenPickerTarget, setTokenPickerTarget] = useState<'base' | 'quote' | null>(null);
   const [tokenPickerSearch, setTokenPickerSearch] = useState('');
   const [account, setAccount] = useState('');
+  const canManageLiquidity = LIQUIDITY_ADMIN_ADDRESSES.has(account.toLowerCase());
   const [chainId, setChainId] = useState<number | null>(null);
   const [nativeBalance, setNativeBalance] = useState('—');
   const [exploreBalances, setExploreBalances] = useState<Record<string, string>>({});
@@ -191,6 +198,8 @@ export default function App() {
     return () => { cancelled = true; };
   }, [account]);
   
+  useEffect(() => { try { window.localStorage.setItem('ready-swap-theme', theme); } catch { /* Keep the selected theme for this session. */ } }, [theme]);
+
   const isTestnet = chainId === GIWA_TESTNET_CHAIN_ID;
   const readyProbeAmountValue = /^[1-9]\d*$/.test(readyProbeAmountRaw.trim()) ? BigInt(readyProbeAmountRaw.trim()) : 0n;
   const chainLabel = chainId === null ? 'Network not connected' : isTestnet ? 'GIWA Testnet' : `Unsupported network (${chainId})`;
@@ -714,6 +723,8 @@ export default function App() {
 
   async function createAlmmPool() {
     setMarketError('');
+    if (!LIQUIDITY_ADMIN_ADDRESSES.has(account.toLowerCase())) { setMarketError('Pool creation is restricted to the two authorized READY SWAP liquidity wallets.'); return; }
+
     setCreatedPoolTx('');
     if (!account || !isTestnet || !getWalletProvider()) { setMarketError('Connect your wallet to GIWA Sepolia before creating a pool.'); return; }
     const pairTokens = [marketBase.toLowerCase(), marketQuote.toLowerCase()];
@@ -763,6 +774,8 @@ export default function App() {
 
   async function createAlmmPosition() {
     setMarketError('');
+    if (!LIQUIDITY_ADMIN_ADDRESSES.has(account.toLowerCase())) { setMarketError('Creating liquidity positions is restricted to the two authorized READY SWAP liquidity wallets.'); return; }
+
     setCreatedPosition(null);
     if (!account || !isTestnet || !getWalletProvider() || !isAddress(poolAddress)) { setMarketError('Connect your wallet to GIWA Sepolia and provide a pool address.'); return; }
     if (!/^\d+(\.\d+)?$/.test(positionBaseAmount) || !/^\d+(\.\d+)?$/.test(positionQuoteAmount) || (Number(positionBaseAmount) <= 0 && Number(positionQuoteAmount) <= 0)) { setMarketError('Enter a valid Base and/or Quote amount.'); return; }
@@ -824,6 +837,8 @@ export default function App() {
 
   async function addLiquidityToPosition() {
     setMarketError('');
+    if (!LIQUIDITY_ADMIN_ADDRESSES.has(account.toLowerCase())) { setMarketError('Adding liquidity is restricted to the two authorized READY SWAP liquidity wallets.'); return; }
+
     setTopUpTx('');
     if (!account || !isTestnet || !getWalletProvider() || !isAddress(poolAddress)) { setMarketError('Connect your wallet to GIWA Sepolia and check the pool address.'); return; }
     if (!/^\d+$/.test(topUpTokenId) || BigInt(topUpTokenId || '0') <= 0n) { setMarketError('Enter a valid position NFT ID.'); return; }
@@ -1006,63 +1021,6 @@ export default function App() {
     } catch (error) {
       setLpError(error instanceof Error ? error.message : 'Liquidity withdrawal was cancelled or failed.');
     } finally { setWithdrawLoading(false); }
-  }
-
-  async function wrapEthForSwap() {
-    setQuoteError('');
-    if (!account || !isTestnet || !getWalletProvider() || !poolResult
-      || poolResult.baseToken.toLowerCase() !== GIWA_WETH_ADDRESS.toLowerCase()
-      || quoteDirection !== 'base-to-quote') {
-      setQuoteError('ETH wrapping is only available for WETH input on an inspected WETH/READY pair.');
-      return;
-    }
-    if (!/^\d+(\.\d+)?$/.test(fromAmount) || Number(fromAmount) <= 0) {
-      setQuoteError('Enter a valid ETH amount to wrap.');
-      return;
-    }
-    setSwapActionLoading(true);
-    try {
-      const [activeChain, activeAccounts] = await Promise.all([
-        getWalletProvider()!.request({ method: 'eth_chainId' }) as Promise<string>,
-        getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>,
-      ]);
-      if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID
-        || activeAccounts[0]?.toLowerCase() !== account.toLowerCase()) {
-        throw new Error('The wallet must remain on GIWA Sepolia with the same account.');
-      }
-      const weth = getAddress(GIWA_WETH_ADDRESS);
-      const [code, symbol, decimals] = await Promise.all([
-        giwaPublicClient.getBytecode({ address: weth }),
-        giwaPublicClient.readContract({ address: weth, abi: erc20Abi, functionName: 'symbol' }),
-        giwaPublicClient.readContract({ address: weth, abi: erc20Abi, functionName: 'decimals' }),
-      ]);
-      if (!code || code === '0x' || symbol !== 'WETH' || decimals !== poolResult.baseDecimals) {
-        throw new Error('The WETH contract does not match the inspected pool metadata. Wrapping was cancelled.');
-      }
-      const amount = parseUnits(fromAmount, decimals);
-      const nativeBalanceWei = await giwaPublicClient.getBalance({ address: getAddress(account) });
-      if (nativeBalanceWei < amount) throw new Error('Insufficient ETH balance for this wrap amount, excluding gas.');
-      const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(getWalletProvider()! as never) });
-      const hash = await wallet.writeContract({
-        account: getAddress(account),
-        chain: giwaPublicClient.chain,
-        address: weth,
-        abi: [{ type: 'function', name: 'deposit', stateMutability: 'payable', inputs: [], outputs: [] }],
-        functionName: 'deposit',
-        value: amount,
-      });
-      const receipt = await giwaPublicClient.waitForTransactionReceipt({ hash });
-      if (receipt.status !== 'success') throw new Error(`ETH wrapping failed: ${hash}`);
-      const wrappedBalance = await giwaPublicClient.readContract({
-        address: weth, abi: erc20Abi, functionName: 'balanceOf', args: [getAddress(account)],
-      });
-      setNotice(`ETH successfully wrapped. Current WETH balance: ${formatUnits(wrappedBalance, decimals)} WETH.`);
-      await refreshWallet();
-    } catch (error) {
-      setQuoteError(error instanceof Error ? error.message : 'ETH wrapping was cancelled or failed.');
-    } finally {
-      setSwapActionLoading(false);
-    }
   }
 
   async function prepareSwap() {
@@ -1271,10 +1229,10 @@ export default function App() {
   const swapOutputSymbol = poolResult ? (quoteDirection === 'base-to-quote' ? poolResult.quoteSymbol : poolResult.baseSymbol) : (quoteDirection === 'base-to-quote' ? 'READY' : 'WETH');
 
 
-  return <div className="app-shell">
+  return <div className={`app-shell theme-${theme} tab-${tab.toLowerCase()}`}>
     <header className="topbar">
       <a className="brand" href="#top" aria-label="READY SWAP home"><span className="brand-mark"><ArrowLeftRight size={21}/></span><span>READY<span className="brand-light"> SWAP</span><small>DECENTRALIZED EXCHANGE</small></span></a>
-      <div className="top-actions"><span className="network-pill"><span className="pulse-dot"/>GIWA</span>{account ? <><button className="wallet-button" onClick={() => setNotice(`Connected wallet: ${account}`)}><Wallet size={16}/>{shortAddress(account)}</button><button className="wallet-disconnect" onClick={disconnectWallet}>Disconnect</button></> : <button className="wallet-button" onClick={connectWallet} disabled={connecting}><Wallet size={16}/>{connecting ? 'Connecting…' : 'Connect wallet'}</button>}</div>
+      <div className="top-actions"><button type="button" className="theme-toggle" onClick={() => setTheme(value => value === 'dark' ? 'light' : 'dark')} aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} title={theme === 'dark' ? 'Light mode' : 'Dark mode'}>{theme === 'dark' ? <Sun size={16}/> : <Moon size={16}/>}<span>{theme === 'dark' ? 'Light' : 'Dark'}</span></button><span className="network-pill"><span className="pulse-dot"/>GIWA</span>{account ? <><button className="wallet-button" onClick={() => setNotice(`Connected wallet: ${account}`)}><Wallet size={16}/>{shortAddress(account)}</button><button className="wallet-disconnect" onClick={disconnectWallet}>Disconnect</button></> : <button className="wallet-button" onClick={connectWallet} disabled={connecting}><Wallet size={16}/>{connecting ? 'Connecting…' : 'Connect wallet'}</button>}</div>
     </header>
     <main id="top" className="main-content">
       <div className="eyebrow"><span className="eyebrow-line"/>THE GIWA ECOSYSTEM</div>
@@ -1290,8 +1248,8 @@ export default function App() {
           <div className="amount-panel"><div className="amount-label"><span>You pay</span><span>Balance {inputTokenBalance}</span></div><div className="amount-row"><input value={fromAmount} onChange={e => {setFromAmount(e.target.value);setSwapReview(null);}} placeholder="0.0" inputMode="decimal" aria-label="Amount to swap"/><button className="token-select" onClick={() => setNotice('The token pair is determined by the ALMM pool inspected in the Pools tab.')}><img className="swap-token-logo" src={swapInputSymbol === 'USDCR' ? '/logos/usdcr-v2.svg' : `/logos/${swapInputSymbol.toLowerCase()}.svg`} alt="" aria-hidden="true"/>{swapInputSymbol}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Amount in</span><span>{poolResult ? 'Verified pool' : 'No pool selected'}</span></div></div>
           <div className="switch-wrap"><button type="button" className="switch-button" onClick={switchSwapDirection} aria-label="Switch tokens" title="Switch WETH and READY" aria-pressed={quoteDirection === 'quote-to-base'}><ArrowDownUp size={18}/></button></div>
           <div className="amount-panel"><div className="amount-label"><span>You receive</span><span>Balance {outputTokenBalance}</span></div><div className="amount-row"><input value={swapReview?.output ?? (swapQuotePreview ? swapQuotePreview : '')} readOnly placeholder="0.0" aria-label="Estimated receive amount"/><button className="token-select muted" onClick={() => setNotice('The token pair is determined by the ALMM pool inspected in the Pools tab.')}><img className="swap-token-logo" src={swapOutputSymbol === 'USDCR' ? '/logos/usdcr-v2.svg' : `/logos/${swapOutputSymbol.toLowerCase()}.svg`} alt="" aria-hidden="true"/>{swapOutputSymbol}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Estimated amount</span><span>{swapReview ? 'Review prepared' : swapQuotePreviewStatus || 'Enter amount for estimate'}</span></div></div>
-          {poolResult && poolResult.baseToken.toLowerCase() === GIWA_WETH_ADDRESS.toLowerCase() && quoteDirection === 'base-to-quote' && <button className="secondary-button" onClick={wrapEthForSwap} disabled={swapActionLoading || !account || !isTestnet}>{swapActionLoading ? 'Wrapping…' : 'Wrap ETH → WETH'}</button>}
-          <div className="trade-details"><div><span>Price</span><b>—</b></div><div><span>Slippage tolerance</span><b>{slippage}%</b></div><div><span>Network fee</span><b>—</b></div><div><span>Route</span><b>Awaiting Ammora SDK</b></div></div>
+          
+          <div className="trade-details"><div><span>Price</span><b>—</b></div><div><span>Slippage tolerance</span><b>{slippage}%</b></div><div><span>Network fee</span><b>—</b></div><div><span>Route</span><b>{poolResult ? 'ALMM · Exact-input' : 'No verified route'}</b></div></div>
           <button className="primary-button" onClick={prepareSwap} disabled={swapActionLoading || !account || !isTestnet || !poolResult}>{swapActionLoading ? 'Preparing…' : 'READY SWAP'}</button>
           {quoteError && <p className="pool-error" role="alert">{quoteError}</p>}
           {swapReview && <div className="market-result">
@@ -1343,14 +1301,14 @@ export default function App() {
       {tab === 'Create' && <section className="pool-page create-page">
       <div className="empty-state market-discovery create-pool-panel">
         <div className="empty-icon"><Droplets size={26}/></div><h2>Create an ALMM pool</h2>
-        <p>Creation is available only for enabled tokens supported by the Ammora Registry. Factory preflight runs first; no transaction is sent until you press Create pool and confirm it in your wallet.</p>
+        <p>Create and manage ALMM liquidity pools on GIWA.</p>
         <div className="market-fields">
-          <label>Base token<button type="button" className="pool-token-picker-trigger" onClick={() => {setTokenPickerTarget('base');setTokenPickerSearch('');}}>{TOKEN_REGISTRY.find(token => token.address?.toLowerCase() === marketBase.toLowerCase())?.symbol ?? shortAddress(marketBase)} <span>Choose token ›</span></button></label>
-          <label>Quote token<button type="button" className="pool-token-picker-trigger" onClick={() => {setTokenPickerTarget('quote');setTokenPickerSearch('');}}>{TOKEN_REGISTRY.find(token => token.address?.toLowerCase() === marketQuote.toLowerCase())?.symbol ?? shortAddress(marketQuote)} <span>Choose token ›</span></button></label>
-          <label>Bin step (bps)<input value={marketBinStep} onChange={e => {setMarketBinStep(e.target.value);setMarketResult(null);}} inputMode="numeric"/></label>
-          <label>Initial price (Quote per 1 Base)<input value={marketInitialPrice} onChange={e => {setMarketInitialPrice(e.target.value);setMarketResult(null);}} inputMode="decimal" placeholder="Enter independently verified price"/></label>
+          <label>Base token<button type="button" className="pool-token-picker-trigger" disabled={!canManageLiquidity} onClick={() => {setTokenPickerTarget('base');setTokenPickerSearch('');}}>Choose from enabled tokens <span>Browse ›</span></button><input disabled={!canManageLiquidity} value={marketBase} onChange={e => {setMarketBase(e.target.value.trim());setMarketResult(null);}} placeholder="Paste any GIWA Sepolia ERC-20 address" spellCheck={false} /></label>
+          <label>Quote token<button type="button" className="pool-token-picker-trigger" disabled={!canManageLiquidity} onClick={() => {setTokenPickerTarget('quote');setTokenPickerSearch('');}}>Choose from enabled tokens <span>Browse ›</span></button><input disabled={!canManageLiquidity} value={marketQuote} onChange={e => {setMarketQuote(e.target.value.trim());setMarketResult(null);}} placeholder="Paste any GIWA Sepolia ERC-20 address" spellCheck={false} /></label>
+          <label>Bin step (bps)<input disabled={!canManageLiquidity} value={marketBinStep} onChange={e => {setMarketBinStep(e.target.value);setMarketResult(null);}} inputMode="numeric"/></label>
+          <label>Initial price (Quote per 1 Base)<input disabled={!canManageLiquidity} value={marketInitialPrice} onChange={e => {setMarketInitialPrice(e.target.value);setMarketResult(null);}} inputMode="decimal" placeholder="Enter independently verified price"/></label>
         </div>
-        <button className="secondary-button market-button" onClick={discoverMarket} disabled={marketLoading}>{marketLoading ? 'Checking factory…' : 'Check pool availability'}</button>
+        <button className="secondary-button market-button" onClick={discoverMarket} disabled={marketLoading || !canManageLiquidity}>{marketLoading ? 'Checking factory…' : 'Check pool availability'}</button>
         {marketError && <p className="pool-error" role="alert">{marketError}</p>}
         {marketResult && <div className="market-result">
           <div><span>Pair</span><b>{marketResult.baseSymbol} / {marketResult.quoteSymbol}</b></div>
@@ -1359,7 +1317,7 @@ export default function App() {
           <div><span>Base / Quote policy</span><b>{marketResult.basePolicySupported ? 'Base supported' : 'Base unsupported'} · {marketResult.quotePolicySupported ? 'Quote supported' : 'Quote unsupported'}</b></div>
           {marketResult.issues.map((issue,i)=><p className="pool-error" key={i}>{issue}</p>)}
           {marketResult.route === 'existing-pool' && <p className="pool-readonly-note">A pool already exists for this pair and bin step. Use Pools to inspect it; no duplicate will be created.</p>}
-          <button className="primary-button market-button" onClick={createAlmmPool} disabled={createPoolLoading || !account || !isTestnet || marketResult.route !== 'no-existing-pool' || marketResult.issues.length > 0 || !marketResult.basePolicySupported || !marketResult.quotePolicySupported}>{createPoolLoading ? 'Waiting for wallet / confirmation…' : 'Create pool'}</button>
+          {canManageLiquidity ? <button className="primary-button market-button" onClick={createAlmmPool} disabled={createPoolLoading || !account || !isTestnet || marketResult.route !== 'no-existing-pool' || marketResult.issues.length > 0 || !marketResult.basePolicySupported || !marketResult.quotePolicySupported}>{createPoolLoading ? 'Waiting for wallet / confirmation…' : 'Create pool'}</button> : null}
           {!account && <p>Connect wallet to GIWA Sepolia to create a pool.</p>}
           {account && !isTestnet && <button className="secondary-button" onClick={requestTestnetSwitch}>Switch to GIWA Sepolia</button>}
           {createdPoolTx && <p>Transaction: <a href={'https://sepolia-explorer.giwa.io/tx/' + createdPoolTx} target="_blank" rel="noreferrer">{createdPoolTx}</a></p>}
@@ -1377,7 +1335,7 @@ export default function App() {
 
       
     </main>
-    <footer><a className="footer-brand" href="#top">READY SWAP</a><span>Independent DEX interface · GIWA</span><span className="footer-right"><Clock3 size={13}/> Early development</span></footer>
+    <footer><a className="footer-brand" href="#top">READY SWAP</a><span>Independent DEX interface · GIWA</span><span className="footer-right"><Clock3 size={13}/> Early development</span><span className="footer-powered">POWERED BY AMMORA SDK</span></footer>
     <nav className="bottom-nav" aria-label="Main navigation">{navItems.map(({name, icon: Icon}) => <button key={name} className={`bottom-nav-item ${tab === name ? 'active' : ''}`} onClick={() => setTab(name)} aria-current={tab === name ? 'page' : undefined}><Icon size={20}/><span>{name}</span></button>)}</nav>
   </div>;
 }
