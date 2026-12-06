@@ -1344,46 +1344,29 @@ export default function App() {
         </div>
       </section>}
 
-      {tab === 'Pools' && <section className="pool-page">
-        <div className="empty-state pool-inspector">
-          <div className="empty-icon"><Droplets size={26}/></div>
-          <h2>WETH / READY pool</h2>
-          <p>The existing 10 bps ALMM pool is discovered and verified automatically from the GIWA factory. No market setup or pool creation is needed.</p>
-          {poolLoading && <p className="pool-readonly-note">Loading the existing pool from GIWA Sepolia…</p>}
-          {poolError && <p className="pool-error" role="alert">{poolError}</p>}
-          {poolResult && <>
-            <div className="pool-result">
-              <div><span>Pool address</span><b>{poolAddress}</b></div>
-              <div><span>Token pair</span><b>{poolResult.pair}</b></div>
-              <div><span>Bin step</span><b>{poolResult.binStep} bps</b></div>
-              <div><span>Active bin</span><b>{poolResult.activeBin}</b></div>
-              <div><span>Current fee</span><b>{poolResult.fee}</b></div>
-              <div><span>Pool status</span><b>{poolResult.status}</b></div>
-            </div>
-            <div className="quote-panel">
-              <h3>Read-only swap quote</h3>
-              <p>Price simulation from the verified pool. No approvals or transactions are performed.</p>
-              <div className="quote-direction">
-                <button className={quoteDirection === 'quote-to-base' ? 'selected' : ''} onClick={() => {setQuoteDirection('quote-to-base');setQuoteResult(null)}}>{poolResult.quoteSymbol} → {poolResult.baseSymbol}</button>
-                <button className={quoteDirection === 'base-to-quote' ? 'selected' : ''} onClick={() => {setQuoteDirection('base-to-quote');setQuoteResult(null)}}>{poolResult.baseSymbol} → {poolResult.quoteSymbol}</button>
-              </div>
-              <label className="quote-label" htmlFor="quote-amount">Input amount ({quoteDirection === 'base-to-quote' ? poolResult.baseSymbol : poolResult.quoteSymbol})</label>
-              <input id="quote-amount" className="quote-amount" value={quoteAmount} onChange={e => setQuoteAmount(e.target.value)} placeholder="0.0" inputMode="decimal"/>
-              <button className="primary-button quote-button" onClick={getSwapQuote} disabled={quoteLoading}>{quoteLoading ? 'Calculating quote…' : 'Get quote'}</button>
-              {quoteError && <p className="pool-error" role="alert">{quoteError}</p>}
-              {quoteResult && <div className="quote-result">
-                <div><span>Input used</span><b>{quoteResult.input}</b></div>
-                <div><span>Estimated output</span><b>{quoteResult.output}</b></div>
-                <div><span>Minimum output</span><b>{quoteResult.minimum}</b></div>
-                <div><span>Unfilled input</span><b>{quoteResult.unfilled}</b></div>
-                <div><span>Pool fee / slippage</span><b>{quoteResult.fee}</b></div>
-              </div>}
-              {quoteResult?.partial && <p className="pool-error">The pool cannot fill the entire input within its current liquidity range. This quote must not be executed as a full swap.</p>}
-            </div>
-          </>}
-          {!poolLoading && !poolResult && !poolError && <p className="pool-readonly-note">Waiting for the automatic pool discovery check…</p>}
-          <div className="pool-readonly-note"><LockKeyhole size={13}/> Pool data is read directly from GIWA Sepolia. This page does not create pools, request approvals, or submit transactions.</div>
+      {tab === 'Pools' && <section className="pool-page pools-directory">
+        <div className="pools-heading">
+          <div><h2>Liquidity pools</h2><p>Discover verified pools on GIWA Sepolia</p></div>
+          <span className="pools-network">TESTNET</span>
         </div>
+        {poolLoading && <div className="pools-status">Discovering verified pools…</div>}
+        {poolError && <p className="pool-error" role="alert">{poolError}</p>}
+        {poolResult && <div className="pool-list">
+          <button type="button" className="pool-list-row" onClick={() => setTab('Swap')} aria-label={`Open ${poolResult.pair} swap`}>
+            <div className="pool-pair-logos">
+              <img src={poolResult.baseSymbol === 'WETH' ? '/logos/weth.svg' : `/logos/${poolResult.baseSymbol.toLowerCase()}.svg`} alt="" />
+              <img src={poolResult.quoteSymbol === 'READY' ? '/logos/ready.svg' : `/logos/${poolResult.quoteSymbol.toLowerCase()}.svg`} alt="" />
+            </div>
+            <div className="pool-pair-info">
+              <div className="pool-pair-title">{poolResult.baseSymbol}/{poolResult.quoteSymbol}<span className="pool-count-pill">Verified · {poolResult.binStep} bps</span></div>
+              <div className="pool-pair-subtitle">TVL — <span>Pool {shortAddress(poolAddress)}</span></div>
+            </div>
+            <div className="pool-apr"><strong>—</strong><span>APR</span></div>
+          </button>
+        </div>}
+        {!poolLoading && !poolResult && !poolError && <div className="pools-status">No verified pool found yet. Pool discovery is still running.</div>}
+        <button className="pools-add-button" type="button" onClick={() => {setShowCreatePool(true);setMarketError('');setMarketResult(null);setTab('More');}} aria-label="Create a pool" title="Create a pool">+</button>
+        <div className="pools-footnote"><ShieldCheck size={14}/> Pool details are verified directly against the GIWA Sepolia ALMM factory. TVL and APR are shown only when reliable pool analytics are available.</div>
       </section>}
       {tab === 'More' && <section className="more-page"><div className="more-grid">
         <button className="more-card" onClick={() => {setShowCreatePool(value => !value);setMarketError('');setMarketResult(null);}}><Droplets/><b>Create pool</b><span>Run factory preflight and create a new ALMM pool when eligible.</span></button>
