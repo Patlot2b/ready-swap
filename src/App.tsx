@@ -1148,9 +1148,6 @@ export default function App() {
       const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(getWalletProvider()! as never) });
       const walletAccount = getAddress(account);
       const outputToken = getAddress(activeReview.outputToken);
-      const outputBalanceBefore = await giwaPublicClient.readContract({
-        address: outputToken, abi: erc20Abi, functionName: 'balanceOf', args: [walletAccount],
-      });
       for (const requirement of plan.approvalRequirements) {
         const allowance = await giwaPublicClient.readContract({
           address: requirement.token,
@@ -1184,6 +1181,16 @@ export default function App() {
         to: plan.transaction.to,
         data: plan.transaction.data,
       });
+      // Pin both balance reads to explicit chain blocks. Reading "latest" immediately
+      // after a receipt can hit a lagging RPC state and falsely report a shortfall.
+      const outputBalanceBlock = await giwaPublicClient.getBlockNumber();
+      const outputBalanceBefore = await giwaPublicClient.readContract({
+        address: outputToken,
+        abi: erc20Abi,
+        functionName: 'balanceOf',
+        args: [walletAccount],
+        blockNumber: outputBalanceBlock,
+      });
       const hash = await wallet.sendTransaction({
         account: walletAccount,
         chain: giwaPublicClient.chain,
@@ -1194,10 +1201,14 @@ export default function App() {
       const receipt = await giwaPublicClient.waitForTransactionReceipt({ hash });
       if (receipt.status !== 'success') throw new Error(`Swap transaction reverted: ${hash}`);
       const outputBalanceAfter = await giwaPublicClient.readContract({
-        address: outputToken, abi: erc20Abi, functionName: 'balanceOf', args: [walletAccount],
+        address: outputToken,
+        abi: erc20Abi,
+        functionName: 'balanceOf',
+        args: [walletAccount],
+        blockNumber: receipt.blockNumber,
       });
       if (outputBalanceAfter - outputBalanceBefore < BigInt(activeReview.minimumRaw)) {
-        throw new Error(`The receipt succeeded, but the output balance increase did not meet the reviewed minimum. Check transaction: ${hash}`);
+        throw new Error(`The confirmed output balance is below the reviewed minimum. Check transaction: ${hash}`);
       }
       setNotice(`Swap successful; output balance verified. Tx: ${hash}`);
       setSwapReview(null);
