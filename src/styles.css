@@ -82,3 +82,32 @@
 .pools-footnote{display:flex;align-items:flex-start;gap:8px;margin:16px 4px 0;color:#8091a9;font-size:10px;line-height:1.6}
 .pools-footnote svg{flex:0 0 auto;margin-top:1px}
 @media(max-width:520px){.pools-heading h2{font-size:20px}.pool-list-row{min-height:86px;padding:14px 12px;gap:9px}.pool-pair-logos{flex-basis:62px}.pool-pair-logos img{width:34px;height:34px}.pool-pair-title{font-size:14px;gap:6px}.pool-count-pill{font-size:9px;padding:4px 7px}.pool-pair-subtitle{font-size:10px}.pool-apr{flex-basis:52px}.pool-apr strong{font-size:18px}.pools-add-button{right:18px;bottom:105px;width:58px;height:58px}}
+
+
+/* Pools reference layout: transparent analytics placeholders, searchable pair list. */
+.pools-stats-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:0 0 16px}
+.pools-stat-wide{grid-column:1/-1;display:grid;gap:4px;padding:15px 17px;border:1px solid #26384e;border-radius:14px;background:#111d2d}
+.pools-stat-wide span,.pools-stat span{color:#899bb4;font-size:10px}
+.pools-stat-wide strong{color:#edf3ff;font-size:25px;line-height:1.1}
+.pools-stat-wide small{color:#79d8a8;font-size:9px}
+.pools-stat{display:grid;gap:5px;padding:13px 15px;border:1px solid #26384e;border-radius:12px;background:#111d2d}
+.pools-stat strong{color:#edf3ff;font-size:17px}
+.pools-toolbar{display:flex;gap:9px;margin:0 0 17px}
+.pools-search{display:flex;align-items:center;gap:9px;flex:1;min-width:0;padding:0 13px;border:1px solid #2a3b52;border-radius:12px;background:#0b1422;color:#91a4c0}
+.pools-search input{width:100%;min-width:0;height:44px;border:0;outline:0;background:transparent;color:#edf3ff;font-size:12px}
+.pools-sort{display:flex;align-items:center;gap:7px;padding:0 14px;border:1px solid #2a3b52;border-radius:12px;background:#111d2d;color:#dce8fb;font-size:11px;font-weight:800;white-space:nowrap}
+.pool-token-picker-trigger{display:flex;justify-content:space-between;align-items:center;width:100%;padding:13px 14px;border:1px solid #30445f;border-radius:11px;background:#101c2d;color:#edf3ff;text-align:left;font-size:13px;font-weight:800}
+.pool-token-picker-trigger span{color:#8fa5c5;font-size:10px;font-weight:600}
+.token-picker-backdrop{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center;padding:0;background:rgba(0,0,0,.58);backdrop-filter:blur(8px)}
+.token-picker-modal{width:min(100%,520px);max-height:min(82vh,680px);display:flex;flex-direction:column;padding:18px 16px calc(18px + env(safe-area-inset-bottom));border:1px solid #293c55;border-bottom:0;border-radius:22px 22px 0 0;background:#0d1726;box-shadow:0 -15px 45px rgba(0,0,0,.4)}
+.token-picker-heading{display:flex;align-items:center;gap:12px;margin-bottom:16px}
+.token-picker-heading>div{display:grid;gap:4px;flex:1}.token-picker-heading b{color:#edf3ff;font-size:16px}.token-picker-heading small{color:#899bb4;font-size:10px}
+.token-picker-heading button{width:32px;height:32px;border:0;border-radius:9px;background:#1a2a40;color:#dce8fb;font-size:22px}
+.token-picker-search{display:flex;align-items:center;gap:9px;padding:0 12px;border:1px solid #2a3b52;border-radius:11px;background:#101d2e;color:#8fa5c5}
+.token-picker-search input{width:100%;height:44px;border:0;outline:0;background:transparent;color:#edf3ff;font-size:12px}
+.token-picker-list{overflow:auto;display:grid;gap:2px;margin:10px -5px}
+.token-picker-row{display:flex;align-items:center;gap:11px;padding:11px 8px;border:0;border-radius:10px;background:transparent;color:#edf3ff;text-align:left}
+.token-picker-row:hover{background:#18283d}.token-picker-row img{width:34px;height:34px;object-fit:contain;border-radius:50%}
+.token-picker-row>span{display:grid;gap:3px;flex:1}.token-picker-row b{font-size:12px}.token-picker-row small{color:#8d9db4;font-size:10px}
+.token-picker-note{margin:5px 0 0;color:#8192aa;font-size:9px;line-height:1.5}
+@media(max-width:520px){.pools-stats-grid{gap:7px}.pools-stat{padding:11px}.pools-stat strong{font-size:15px}.pools-stat-wide{padding:13px}.more-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.more-card{min-height:160px}}
