@@ -503,7 +503,7 @@ export default function App() {
         const inspected = await inspectPool(discoveredPool);
         if (!cancelled) {
           setNotice(inspected
-            ? 'WETH / READY pool found and verified. The Swap screen is now connected to this pool.'
+            ? ''
             : 'WETH / READY pool was found in the Factory, but its state could not be loaded. Open Pools to see the read error.');
         }
       } catch (error) {
