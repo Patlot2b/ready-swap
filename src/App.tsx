@@ -73,7 +73,7 @@ async function requireAmmoraTokenPolicy(baseToken: `0x${string}`, quoteToken: `0
   }
   return policy;
 }
-type Tab = 'Explore' | 'Swap' | 'Pools' | 'Portfolio' | 'More';
+type Tab = 'Explore' | 'Swap' | 'Pools' | 'Create' | 'Portfolio' | 'More';
 type SwapReview = {
   pool: string;
   inputToken: string;
@@ -91,7 +91,7 @@ function shortAddress(value: string) { return `${value.slice(0, 6)}…${value.sl
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('Explore');
-  const [showCreatePool, setShowCreatePool] = useState(false);
+  const [moreSection, setMoreSection] = useState<'home' | 'portfolio'>('home');
   const [exploreSearch, setExploreSearch] = useState('');
   const [poolSearch, setPoolSearch] = useState('');
   const [poolSortDescending, setPoolSortDescending] = useState(true);
@@ -1259,9 +1259,9 @@ export default function App() {
 
 
   const navItems: { name: Tab; icon: typeof ArrowLeftRight }[] = [
-    { name: 'Explore', icon: Compass }, { name: 'Swap', icon: ArrowLeftRight }, { name: 'Pools', icon: Droplets }, { name: 'Portfolio', icon: PieChart }, { name: 'More', icon: LayoutGrid },
+    { name: 'Explore', icon: Compass }, { name: 'Swap', icon: ArrowLeftRight }, { name: 'Pools', icon: Droplets }, { name: 'Create', icon: Droplets }, { name: 'More', icon: LayoutGrid },
   ];
-  const pageTitle = useMemo(() => ({ Explore: 'Explore tokens', Swap: 'Swap tokens', Pools: 'Liquidity pools', Portfolio: 'Your portfolio', More: 'More options' })[tab], [tab]);
+  const pageTitle = useMemo(() => ({ Explore: 'Explore tokens', Swap: 'Swap tokens', Pools: 'Liquidity pools', Create: 'Create pool', Portfolio: 'Your portfolio', More: moreSection === 'portfolio' ? 'Your portfolio' : 'More options' })[tab], [tab, moreSection]);
   const filteredExploreTokens = useMemo(() => TOKEN_REGISTRY.filter(token => `${token.name} ${token.symbol} ${token.address ?? ''}`.toLowerCase().includes(exploreSearch.trim().toLowerCase())), [exploreSearch]);
   const filteredPoolMatches = !poolResult || `${poolResult.pair} ${poolAddress}`.toLowerCase().includes(poolSearch.trim().toLowerCase());
   const filteredPickerTokens = TOKEN_REGISTRY.filter(token => token.enabled && token.address && `${token.name} ${token.symbol} ${token.address}`.toLowerCase().includes(tokenPickerSearch.trim().toLowerCase()));
@@ -1336,9 +1336,11 @@ export default function App() {
         </div>}
         {poolResult && !filteredPoolMatches && <div className="pools-status">No pools match your search.</div>}
         {!poolLoading && !poolResult && !poolError && <div className="pools-status">No verified pool found yet. Pool discovery is still running.</div>}
-        <button className="pools-add-button" type="button" onClick={() => {setShowCreatePool(true);setMarketError('');setMarketResult(null);setTab('Pools');}} aria-label="Create a pool" title="Create a pool">+</button>
         <div className="pools-footnote"><ShieldCheck size={14}/> Pool details are verified directly against the GIWA Sepolia ALMM factory. TVL and APR are shown only when reliable pool analytics are available.</div>
-      {showCreatePool && <div className="empty-state market-discovery create-pool-panel">
+      </section>}
+
+      {tab === 'Create' && <section className="pool-page create-page">
+      <div className="empty-state market-discovery create-pool-panel">
         <div className="empty-icon"><Droplets size={26}/></div><h2>Create an ALMM pool</h2>
         <p>Creation is available only for enabled tokens supported by the Ammora Registry. Factory preflight runs first; no transaction is sent until you press Create pool and confirm it in your wallet.</p>
         <div className="market-fields">
@@ -1364,7 +1366,9 @@ export default function App() {
       </div>}
         {tokenPickerTarget && <div className="token-picker-backdrop" role="presentation" onClick={() => setTokenPickerTarget(null)}><section className="token-picker-modal" role="dialog" aria-modal="true" aria-label="Select token" onClick={e => e.stopPropagation()}><div className="token-picker-heading"><button type="button" onClick={() => setTokenPickerTarget(null)} aria-label="Back">‹</button><div><b>Select token</b><small>Only enabled GIWA Sepolia assets are shown</small></div><button type="button" onClick={() => setTokenPickerTarget(null)} aria-label="Close">×</button></div><label className="token-picker-search"><Search size={16}/><input value={tokenPickerSearch} onChange={e => setTokenPickerSearch(e.target.value)} placeholder="Search name or paste address"/></label><div className="token-picker-list">{filteredPickerTokens.map(token => <button type="button" className="token-picker-row" key={token.symbol} onClick={() => {if(token.address){if(tokenPickerTarget==='base')setMarketBase(token.address);else setMarketQuote(token.address);setMarketResult(null);setTokenPickerTarget(null);}}}><img src={`/logos/${token.symbol.toLowerCase()}.svg`} alt=""/><span><b>{token.symbol}</b><small>{token.name}</small></span><small>GIWA Sepolia</small></button>)}</div><p className="token-picker-note">Unverified or disabled assets cannot be selected for pool creation.</p></section></div>}
       </section>}
+
       {tab === 'More' && <section className="more-page"><div className="more-grid">
+        <button className="more-card" type="button" onClick={() => setTab('Portfolio')}><PieChart/><b>Portfolio</b><span>View and manage your liquidity positions.</span></button>
         <a className="more-card" href="https://sepolia-bridge.giwa.io/" target="_blank" rel="noreferrer"><ArrowLeftRight/><b>Bridge</b><span>Bridge test ETH between Ethereum Sepolia and GIWA Sepolia.</span><small>GIWA bridge · Superbridge</small></a>
         <a className="more-card" href="https://faucet.giwa.io/" target="_blank" rel="noreferrer"><Droplets/><b>Faucet</b><span>Get free testnet ETH for gas on GIWA Sepolia.</span><small>Official GIWA faucet</small></a>
       </div></section>}
