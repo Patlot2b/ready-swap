@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPublicClient, createWalletClient, custom, defineChain, erc20Abi, formatEther, formatUnits, getAddress, http, isAddress, parseAbi, parseEventLogs, parseUnits, zeroAddress } from 'viem';
-import { ALMMClient, ALMMFactoryClient, almmFactoryAbi, almmPositionManagerAbi, buildRegisterStandardToken, getALMMBinIdFromPriceX128, planERC20Approvals, minOutFromSlippage } from '@ammora-protocol/sdk';
+import { ALMMClient, ALMMFactoryClient, almmBinPoolAbi, almmFactoryAbi, almmPositionManagerAbi, buildRegisterStandardToken, getALMMBinIdFromPriceX128, planERC20Approvals, minOutFromSlippage } from '@ammora-protocol/sdk';
 import { ArrowDownUp, ArrowLeftRight, BarChart3, ChevronDown, CircleHelp, Clock3, Compass, Droplets, Globe2, LayoutGrid, LockKeyhole, Moon, PieChart, Search, Settings2, ShieldCheck, Sun, Wallet, X } from 'lucide-react';
 import { READY_TOKEN_ADDRESS, GIWA_WETH_ADDRESS, TOKEN_REGISTRY } from './tokenRegistry';
 import { ammoraClientOptions, ammoraDeployment, ammoraRegistryAddress } from './ammoraDeployment';
@@ -118,7 +118,7 @@ export default function App() {
   const [notice, setNotice] = useState('Connect your wallet to get started on GIWA Testnet.');
   const [poolAddress, setPoolAddress] = useState('');
   const [poolLoading, setPoolLoading] = useState(false);
-  const [poolResult, setPoolResult] = useState<{ pair: string; binStep: string; activeBin: string; fee: string; status: string; baseToken: `0x${string}`; quoteToken: `0x${string}`; baseSymbol: string; quoteSymbol: string; baseDecimals: number; quoteDecimals: number } | null>(null);
+  const [poolResult, setPoolResult] = useState<{ pair: string; binStep: string; activeBin: string; fee: string; status: string; baseToken: `0x${string}`; quoteToken: `0x${string}`; baseSymbol: string; quoteSymbol: string; baseDecimals: number; quoteDecimals: number; activeBaseReserve: string; activeQuoteReserve: string; activeBinShares: string } | null>(null);
   const [poolError, setPoolError] = useState('');
   // Canonical ALMM order: GIWA WETH (0x42...) is below READY (0xcd...).
   const [marketBase, setMarketBase] = useState<string>(GIWA_WETH_ADDRESS);
@@ -452,12 +452,14 @@ export default function App() {
       const isCanonicalPool = await giwaPublicClient.readContract({ address: contracts.factory, abi: almmFactoryAbi, functionName: 'isPool', args: [pool] });
       if (!isCanonicalPool) throw new Error('This address is not registered with the ALMM factory on the selected GIWA deployment.');
       const state = await sdk.getPoolState();
-      const [baseSymbol, quoteSymbol, baseDecimals, quoteDecimals] = await Promise.all([
+      const [baseSymbol, quoteSymbol, baseDecimals, quoteDecimals, activeBin] = await Promise.all([
         giwaPublicClient.readContract({ address: state.baseToken, abi: erc20Abi, functionName: 'symbol' }),
         giwaPublicClient.readContract({ address: state.quoteToken, abi: erc20Abi, functionName: 'symbol' }),
         giwaPublicClient.readContract({ address: state.baseToken, abi: erc20Abi, functionName: 'decimals' }),
         giwaPublicClient.readContract({ address: state.quoteToken, abi: erc20Abi, functionName: 'decimals' }),
+        giwaPublicClient.readContract({ address: pool, abi: almmBinPoolAbi, functionName: 'bins', args: [state.activeId] }),
       ]);
+      const [activeBaseRaw, activeQuoteRaw, , activeSharesRaw] = activeBin as readonly [bigint, bigint, bigint, bigint, ...unknown[]];
       setPoolResult({
         pair: `${baseSymbol} / ${quoteSymbol}`,
         binStep: String(state.binStepBps),
@@ -470,6 +472,9 @@ export default function App() {
         quoteSymbol,
         baseDecimals,
         quoteDecimals,
+        activeBaseReserve: formatUnits(activeBaseRaw, baseDecimals),
+        activeQuoteReserve: formatUnits(activeQuoteRaw, quoteDecimals),
+        activeBinShares: activeSharesRaw.toString(),
       });
       setQuoteResult(null);
       setQuoteError('');
@@ -1282,7 +1287,9 @@ export default function App() {
             </div>
             <div className="pool-pair-info">
               <div className="pool-pair-title">{poolResult.baseSymbol}/{poolResult.quoteSymbol}<span className="pool-count-pill">Verified · {poolResult.binStep} bps</span></div>
-              <div className="pool-pair-subtitle">TVL — <span>Pool {shortAddress(poolAddress)}</span></div>
+              <div className="pool-pair-subtitle">Active bin {poolResult.activeBin} · {poolResult.fee} · Pool {shortAddress(poolAddress)}</div>
+              <div className="pool-pair-subtitle">Active-bin reserves: {poolResult.activeBaseReserve} {poolResult.baseSymbol} / {poolResult.activeQuoteReserve} {poolResult.quoteSymbol}</div>
+              <div className="pool-pair-subtitle">Active-bin shares: {poolResult.activeBinShares}</div>
             </div>
             <div className="pool-apr"><strong>—</strong><span>APR</span></div>
           </button>
