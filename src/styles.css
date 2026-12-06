@@ -181,3 +181,15 @@ body:has(.app-shell.theme-light){background:#f4f7fc}
 .theme-light .icon-button{background:#edf2f8;border-color:#d5deea;color:#52657d}
 .theme-light .info-divider{background:#dce4ef}
 .theme-light footer{border-color:#dce4ef;background:#f4f7fc}
+
+/* Replace remaining dark action-button fills in light mode. */
+.theme-light .primary-button{background:#315fba;border-color:#315fba;color:#fff}
+.theme-light .primary-button:hover:not(:disabled){background:#254f9f;border-color:#254f9f}
+.theme-light .primary-button:disabled{background:#e7edf6;border-color:#d5deea;color:#8a98aa;cursor:not-allowed}
+.theme-light .secondary-button{background:#edf3fc;border-color:#cbd9ec;color:#29466f}
+.theme-light .secondary-button:hover:not(:disabled){background:#e0eafa;border-color:#a9c0e2;color:#1e3e6b}
+.theme-light .secondary-button:disabled{background:#edf1f6;border-color:#dce3ec;color:#96a2b2}
+.theme-light .trade-details,.theme-light .trade-details>div,.theme-light .trade-details b,.theme-light .info-row,.theme-light .info-row b{color:#65758b}
+.theme-light .safety-note{color:#718096}
+.theme-light .slippage-options button{background:#fff;border-color:#d5deea;color:#52657d}
+.theme-light .slippage-options button.selected{background:#e8effb;border-color:#9bb8e8;color:#2856a0}
