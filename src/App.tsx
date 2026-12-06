@@ -533,7 +533,7 @@ export default function App() {
       setMarketError('Enter valid ERC-20 addresses for both tokens.');
       return;
     }
-    if (!/^(0|[1-9]\\d*)(\\.\\d{1,18})?$/.test(marketInitialPrice) || Number(marketInitialPrice) <= 0) {
+    if (!/^(0|[1-9]\d*)(\.\d{1,18})?$/.test(marketInitialPrice) || Number(marketInitialPrice) <= 0) {
       setMarketError('Enter an independently verified initial price (Quote per 1 Base) before continuing.');
       return;
     }
@@ -782,8 +782,6 @@ export default function App() {
     setCreatedPosition(null);
     if (!account || !isTestnet || !getWalletProvider() || !isAddress(poolAddress)) { setMarketError('Connect your wallet to GIWA Sepolia and provide a pool address.'); return; }
     if (!/^\d+(\.\d+)?$/.test(positionBaseAmount) || !/^\d+(\.\d+)?$/.test(positionQuoteAmount) || (Number(positionBaseAmount) <= 0 && Number(positionQuoteAmount) <= 0)) { setMarketError('Enter a valid Base and/or Quote amount.'); return; }
-    const width = Number(positionWidth);
-    if (!Number.isInteger(width) || width < 1 || width > 32) { setMarketError('Position width must be an integer from 1 to 32 bins.'); return; }
     setCreatePositionLoading(true);
     try {
       const [activeChain, activeAccounts] = await Promise.all([getWalletProvider()!.request({ method: 'eth_chainId' }) as Promise<string>, getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>]);
@@ -806,7 +804,7 @@ export default function App() {
       const lowerPercent = Number(rangeLowerPercent);
       const upperPercent = Number(rangeUpperPercent);
       if (!Number.isFinite(lowerPercent) || lowerPercent <= 0 || lowerPercent >= 100 || !Number.isFinite(upperPercent) || upperPercent <= 0 || upperPercent > 400) throw new Error('Price range must be greater than 0%; lower range must stay below 100% and upper range at or below 400%.');
-      if (!marketResult || marketResult.initialBinId === null || !/^(0|[1-9]\\d*)(\\.\\d{1,18})?$/.test(marketInitialPrice)) throw new Error('Run pool preflight again and verify the reference price before depositing.');
+      if (!marketResult || marketResult.initialBinId === null || !/^(0|[1-9]\d*)(\.\d{1,18})?$/.test(marketInitialPrice)) throw new Error('Run pool preflight again and verify the reference price before depositing.');
       const referencePriceX128 = parseUnits(marketInitialPrice, 18) * 2n ** 128n * 10n ** BigInt(quoteDecimals) / (10n ** 18n * 10n ** BigInt(baseDecimals));
       const binDelta = state.activeId - marketResult.initialBinId;
       const binNumerator = BigInt(10_000 + state.binStepBps);
@@ -1313,7 +1311,9 @@ export default function App() {
   const filteredPickerTokens = TOKEN_REGISTRY.filter(token => token.enabled && token.address && `${token.name} ${token.symbol} ${token.address}`.toLowerCase().includes(tokenPickerSearch.trim().toLowerCase()));
   const swapInputSymbol = poolResult ? (quoteDirection === 'base-to-quote' ? poolResult.baseSymbol : poolResult.quoteSymbol) : (quoteDirection === 'base-to-quote' ? 'WETH' : 'READY');
   const swapOutputSymbol = poolResult ? (quoteDirection === 'base-to-quote' ? poolResult.quoteSymbol : poolResult.baseSymbol) : (quoteDirection === 'base-to-quote' ? 'READY' : 'WETH');
-
+  const createCurrentPrice = marketResult && marketActiveBinId !== null && marketResult.initialBinId !== null
+    ? Number(marketInitialPrice) * Math.pow(1 + Number(marketBinStep) / 10_000, marketActiveBinId - marketResult.initialBinId)
+    : Number(marketInitialPrice);
 
   return <div className="app-shell">
     <header className="topbar">
@@ -1422,13 +1422,13 @@ export default function App() {
           </div>
           {createFlowStep === 'range' && <div className="create-range-card">
             <h2>Set price range</h2>
-            <p className="create-current-price">Reference price: <b>{Number(marketInitialPrice).toLocaleString(undefined,{maximumFractionDigits:8})}</b> {marketResult.quoteSymbol} per {marketResult.baseSymbol}</p>
+            <p className="create-current-price">Current price: <b>{createCurrentPrice.toLocaleString(undefined,{maximumFractionDigits:8})}</b> {marketResult.quoteSymbol} per {marketResult.baseSymbol}</p>
             <div className="range-control-row">
               <div className="range-control"><span>Lower range</span><div><button type="button" onClick={() => setRangeLowerPercent(String(Math.max(1,Number(rangeLowerPercent)-1)))} aria-label="Decrease lower range">−</button><b>−{rangeLowerPercent}%</b><button type="button" onClick={() => setRangeLowerPercent(String(Math.min(99,Number(rangeLowerPercent)+1)))} aria-label="Increase lower range">+</button></div></div>
               <div className="range-control"><span>Upper range</span><div><button type="button" onClick={() => setRangeUpperPercent(String(Math.max(1,Number(rangeUpperPercent)-1)))} aria-label="Decrease upper range">−</button><b>+{rangeUpperPercent}%</b><button type="button" onClick={() => setRangeUpperPercent(String(Math.min(400,Number(rangeUpperPercent)+1)))} aria-label="Increase upper range">+</button></div></div>
             </div>
             <div className="range-visual" aria-label="Selected price range preview"><div className="range-band"/><div className="range-center-line"/><div className="range-edge range-edge-left"/><div className="range-edge range-edge-right"/><span className="range-current-label">Current reference</span></div>
-            <div className="range-price-values"><div><span>Min price</span><b>{(Number(marketInitialPrice)*(1-Number(rangeLowerPercent)/100)).toLocaleString(undefined,{maximumFractionDigits:8})}</b><small>{marketResult.quoteSymbol} per {marketResult.baseSymbol}</small></div><div><span>Max price</span><b>{(Number(marketInitialPrice)*(1+Number(rangeUpperPercent)/100)).toLocaleString(undefined,{maximumFractionDigits:8})}</b><small>{marketResult.quoteSymbol} per {marketResult.baseSymbol}</small></div></div>
+            <div className="range-price-values"><div><span>Min price</span><b>{(createCurrentPrice*(1-Number(rangeLowerPercent)/100)).toLocaleString(undefined,{maximumFractionDigits:8})}</b><small>{marketResult.quoteSymbol} per {marketResult.baseSymbol}</small></div><div><span>Max price</span><b>{(createCurrentPrice*(1+Number(rangeUpperPercent)/100)).toLocaleString(undefined,{maximumFractionDigits:8})}</b><small>{marketResult.quoteSymbol} per {marketResult.baseSymbol}</small></div></div>
             <p className="create-range-note">The range is converted to ALMM bins from the pool's active bin before the position is prepared. No liquidity is deposited in this step.</p>
             <button className="primary-button market-button" onClick={() => setCreateFlowStep('deposit')}>Continue to deposit</button>
           </div>}
