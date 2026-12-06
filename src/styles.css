@@ -77,8 +77,8 @@
 .pool-apr strong{color:#8be0b3;font-size:21px;line-height:1;font-weight:800}
 .pool-apr span{color:#8d9db4;font-size:11px;font-weight:700}
 .pools-status{padding:22px;border:1px solid #293b53;border-radius:13px;background:#111d2d;color:#a9bad2;font-size:12px;text-align:center}
-.pools-add-button{position:fixed;right:max(calc((100vw - 760px)/2 + 20px),22px);bottom:105px;z-index:10;width:64px;height:64px;border:0;border-radius:50%;background:#f36b0a;color:#fff;font-size:37px;font-weight:300;line-height:1;box-shadow:0 6px 18px rgba(0,0,0,.28);cursor:pointer}
-.pools-add-button:hover{background:#ff7a18;transform:translateY(-1px)}
+.pools-add-button{position:fixed;right:max(calc((100vw - 760px)/2 + 20px),22px);bottom:105px;z-index:10;width:64px;height:64px;border:1px solid #6b9af4;border-radius:50%;background:#477fe5;color:#fff;font-size:37px;font-weight:300;line-height:1;box-shadow:0 6px 18px rgba(0,0,0,.28);cursor:pointer}
+.pools-add-button:hover{background:#5b8ff0;transform:translateY(-1px)}
 .pools-footnote{display:flex;align-items:flex-start;gap:8px;margin:16px 4px 0;color:#8091a9;font-size:10px;line-height:1.6}
 .pools-footnote svg{flex:0 0 auto;margin-top:1px}
 @media(max-width:520px){.pools-heading h2{font-size:20px}.pool-list-row{min-height:86px;padding:14px 12px;gap:9px}.pool-pair-logos{flex-basis:62px}.pool-pair-logos img{width:34px;height:34px}.pool-pair-title{font-size:14px;gap:6px}.pool-count-pill{font-size:9px;padding:4px 7px}.pool-pair-subtitle{font-size:10px}.pool-apr{flex-basis:52px}.pool-apr strong{font-size:18px}.pools-add-button{right:18px;bottom:105px;width:58px;height:58px}}
