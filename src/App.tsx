@@ -118,6 +118,7 @@ export default function App() {
   const [marketQuote, setMarketQuote] = useState<string>(READY_TOKEN_ADDRESS);
   const [marketBinStep, setMarketBinStep] = useState('10');
   const [marketInitialPrice, setMarketInitialPrice] = useState('');
+  const [marketActiveBinId, setMarketActiveBinId] = useState<number | null>(null);
   const [createFlowStep, setCreateFlowStep] = useState<'range' | 'deposit'>('range');
   const [rangeLowerPercent, setRangeLowerPercent] = useState('10');
   const [rangeUpperPercent, setRangeUpperPercent] = useState('10');
@@ -205,7 +206,7 @@ export default function App() {
   void [
     nativeBalance, chainLabel,
     BarChart3, setMarketBase, setMarketQuote, setMarketBinStep, setMarketInitialPrice,
-    marketLoading, marketError, createPoolLoading, createdPoolTx, setReadyProbeAmountRaw,
+    marketLoading, marketError, createPoolLoading, createdPoolTx, setReadyProbeAmountRaw, marketActiveBinId,
     readyRegistrationLoading, readyRegistrationTx, readyTokenSupported, readyWalletAllowance,
     setPositionBaseAmount, setPositionQuoteAmount, setPositionWidth, createPositionLoading, rangeLowerPercent, rangeUpperPercent, createFlowStep, setCreateFlowStep,
     createdPosition, setTopUpTokenId, setTopUpBaseAmount, setTopUpQuoteAmount, topUpLoading,
@@ -532,6 +533,10 @@ export default function App() {
       setMarketError('Enter valid ERC-20 addresses for both tokens.');
       return;
     }
+    if (!/^(0|[1-9]\\d*)(\\.\\d{1,18})?$/.test(marketInitialPrice) || Number(marketInitialPrice) <= 0) {
+      setMarketError('Enter an independently verified initial price (Quote per 1 Base) before continuing.');
+      return;
+    }
     const binStepBps = Number(marketBinStep);
     if (!Number.isInteger(binStepBps) || binStepBps < 1 || binStepBps > 400) {
       setMarketError('Bin step must be an integer between 1 and 400 bps.');
@@ -572,11 +577,16 @@ export default function App() {
       const factory = new ALMMFactoryClient(giwaPublicClient, factoryAddress, ammoraClientOptions);
       const preflight = await factory.getPoolCreationPreflight({ baseToken, quoteToken, binStepBps, activeId: initialBinId ?? 0 });
       const existing = preflight.existingPool.toLowerCase() !== zeroAddress.toLowerCase();
+      let activeBinId = initialBinId;
       if (existing) {
         const canonical = await giwaPublicClient.readContract({ address: factoryAddress, abi: almmFactoryAbi, functionName: 'isPool', args: [preflight.existingPool] });
         if (!canonical) throw new Error('A factory key was found, but the pool address failed the factory membership check.');
+        const existingPoolClient = new ALMMClient(giwaPublicClient, preflight.existingPool, ammoraDeployment.contracts.liquidityMarketMaker.positionManager, ammoraDeployment.contracts.liquidityMarketMaker.binLens, ammoraClientOptions);
+        const existingPoolState = await existingPoolClient.getPoolState();
+        activeBinId = existingPoolState.activeId;
         setPoolAddress(preflight.existingPool);
       }
+      setMarketActiveBinId(activeBinId);
       setMarketResult({
         route: existing ? 'existing-pool' : 'no-existing-pool',
         existingPool: existing ? preflight.existingPool : 'Not found',
@@ -759,6 +769,7 @@ export default function App() {
       const isPool = await giwaPublicClient.readContract({ address: factoryAddress, abi: almmFactoryAbi, functionName: 'isPool', args: [getAddress(creation.predictedPool)] });
       if (!isPool) throw new Error('The receipt succeeded, but the factory has not confirmed the pool. Do not resubmit. Tx: ' + hash);
       setPoolAddress(creation.predictedPool);
+      setMarketActiveBinId(marketResult.initialBinId);
       setMarketResult({ ...marketResult, route: 'existing-pool', existingPool: creation.predictedPool });
       setCreateFlowStep('range');
       setNotice('ALMM pool created and verified by the factory. Tx: ' + hash);
@@ -800,10 +811,20 @@ export default function App() {
       const binDelta = state.activeId - marketResult.initialBinId;
       const binNumerator = BigInt(10_000 + state.binStepBps);
       const binDenominator = 10_000n;
-      let currentPriceX128 = referencePriceX128;
-      let binFactor = 1n;
-      for (let i = 0; i < Math.abs(binDelta); i++) binFactor = binFactor * binNumerator / binDenominator;
-      currentPriceX128 = binDelta >= 0 ? currentPriceX128 * binFactor : currentPriceX128 / binFactor;
+      let exponent = Math.abs(binDelta);
+      let numeratorPower = 1n;
+      let denominatorPower = 1n;
+      let numeratorBase = binNumerator;
+      let denominatorBase = binDenominator;
+      while (exponent > 0) {
+        if (exponent % 2 === 1) { numeratorPower *= numeratorBase; denominatorPower *= denominatorBase; }
+        numeratorBase *= numeratorBase;
+        denominatorBase *= denominatorBase;
+        exponent = Math.floor(exponent / 2);
+      }
+      const currentPriceX128 = binDelta >= 0
+        ? referencePriceX128 * numeratorPower / denominatorPower
+        : referencePriceX128 * denominatorPower / numeratorPower;
       const lowerPriceX128 = currentPriceX128 * BigInt(Math.round((100 - lowerPercent) * 100)) / 10_000n;
       const upperPriceX128 = currentPriceX128 * BigInt(Math.round((100 + upperPercent) * 100)) / 10_000n;
       const lowerBinId = getALMMBinIdFromPriceX128(lowerPriceX128, state.binStepBps);
