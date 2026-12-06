@@ -111,3 +111,5 @@
 .token-picker-row>span{display:grid;gap:3px;flex:1}.token-picker-row b{font-size:12px}.token-picker-row small{color:#8d9db4;font-size:10px}
 .token-picker-note{margin:5px 0 0;color:#8192aa;font-size:9px;line-height:1.5}
 @media(max-width:520px){.pools-stats-grid{gap:7px}.pools-stat{padding:11px}.pools-stat strong{font-size:15px}.pools-stat-wide{padding:13px}.more-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.more-card{min-height:160px}}
+
+.footer-powered{flex-basis:100%;padding-top:10px;border-top:1px solid #1a2739;color:#91a9ce;text-align:center;font-size:9px;font-weight:800;letter-spacing:.16em}
