@@ -118,6 +118,9 @@ export default function App() {
   const [marketQuote, setMarketQuote] = useState<string>(READY_TOKEN_ADDRESS);
   const [marketBinStep, setMarketBinStep] = useState('10');
   const [marketInitialPrice, setMarketInitialPrice] = useState('');
+  const [createFlowStep, setCreateFlowStep] = useState<'range' | 'deposit'>('range');
+  const [rangeLowerPercent, setRangeLowerPercent] = useState('10');
+  const [rangeUpperPercent, setRangeUpperPercent] = useState('10');
   const [marketLoading, setMarketLoading] = useState(false);
   const [marketError, setMarketError] = useState('');
   const [marketResult, setMarketResult] = useState<{ route: string; existingPool: string; predictedPool: string; issues: string[]; baseSymbol: string; quoteSymbol: string; baseDecimals: number; quoteDecimals: number; basePolicySupported: boolean; quotePolicySupported: boolean; initialBinId: number | null } | null>(null);
@@ -204,7 +207,7 @@ export default function App() {
     BarChart3, setMarketBase, setMarketQuote, setMarketBinStep, setMarketInitialPrice,
     marketLoading, marketError, createPoolLoading, createdPoolTx, setReadyProbeAmountRaw,
     readyRegistrationLoading, readyRegistrationTx, readyTokenSupported, readyWalletAllowance,
-    setPositionBaseAmount, setPositionQuoteAmount, setPositionWidth, createPositionLoading,
+    setPositionBaseAmount, setPositionQuoteAmount, setPositionWidth, createPositionLoading, rangeLowerPercent, rangeUpperPercent, createFlowStep, setCreateFlowStep,
     createdPosition, setTopUpTokenId, setTopUpBaseAmount, setTopUpQuoteAmount, topUpLoading,
     topUpTx, readyProbeAmountValue, discoverMarket, approveReadyRegistry, registerReadyToken,
     createAlmmPool, createAlmmPosition, addLiquidityToPosition,
@@ -591,6 +594,7 @@ export default function App() {
         quotePolicySupported,
         initialBinId,
       });
+      if (existing) setCreateFlowStep('range');
     } catch (error) {
       setMarketError(error instanceof Error ? error.message : 'Market discovery failed.');
     } finally {
@@ -756,6 +760,7 @@ export default function App() {
       if (!isPool) throw new Error('The receipt succeeded, but the factory has not confirmed the pool. Do not resubmit. Tx: ' + hash);
       setPoolAddress(creation.predictedPool);
       setMarketResult({ ...marketResult, route: 'existing-pool', existingPool: creation.predictedPool });
+      setCreateFlowStep('range');
       setNotice('ALMM pool created and verified by the factory. Tx: ' + hash);
     } catch (error) { setMarketError(error instanceof Error ? error.message : 'Pool creation was cancelled or failed.'); }
     finally { setCreatePoolLoading(false); }
@@ -787,9 +792,26 @@ export default function App() {
       ]);
       const totalBaseAmount = parseUnits(positionBaseAmount || '0', baseDecimals);
       const totalQuoteAmount = parseUnits(positionQuoteAmount || '0', quoteDecimals);
+      const lowerPercent = Number(rangeLowerPercent);
+      const upperPercent = Number(rangeUpperPercent);
+      if (!Number.isFinite(lowerPercent) || lowerPercent <= 0 || lowerPercent >= 100 || !Number.isFinite(upperPercent) || upperPercent <= 0 || upperPercent > 400) throw new Error('Price range must be greater than 0%; lower range must stay below 100% and upper range at or below 400%.');
+      if (!marketResult || marketResult.initialBinId === null || !/^(0|[1-9]\\d*)(\\.\\d{1,18})?$/.test(marketInitialPrice)) throw new Error('Run pool preflight again and verify the reference price before depositing.');
+      const referencePriceX128 = parseUnits(marketInitialPrice, 18) * 2n ** 128n * 10n ** BigInt(quoteDecimals) / (10n ** 18n * 10n ** BigInt(baseDecimals));
+      const binDelta = state.activeId - marketResult.initialBinId;
+      const binNumerator = BigInt(10_000 + state.binStepBps);
+      const binDenominator = 10_000n;
+      let currentPriceX128 = referencePriceX128;
+      let binFactor = 1n;
+      for (let i = 0; i < Math.abs(binDelta); i++) binFactor = binFactor * binNumerator / binDenominator;
+      currentPriceX128 = binDelta >= 0 ? currentPriceX128 * binFactor : currentPriceX128 / binFactor;
+      const lowerPriceX128 = currentPriceX128 * BigInt(Math.round((100 - lowerPercent) * 100)) / 10_000n;
+      const upperPriceX128 = currentPriceX128 * BigInt(Math.round((100 + upperPercent) * 100)) / 10_000n;
+      const lowerBinId = getALMMBinIdFromPriceX128(lowerPriceX128, state.binStepBps);
+      const upperBinId = getALMMBinIdFromPriceX128(upperPriceX128, state.binStepBps);
+      if (lowerBinId >= state.activeId || upperBinId <= state.activeId || lowerBinId >= upperBinId) throw new Error('The selected price range does not surround the current active bin. Adjust the range and try again.');
       const plan = await sdk.planCreateStrategyPosition({
-        lowerBinId: state.activeId - width,
-        upperBinId: state.activeId + width,
+        lowerBinId,
+        upperBinId,
         totalBaseAmount,
         totalQuoteAmount,
         strategy: 0,
@@ -817,6 +839,7 @@ export default function App() {
       if (!minted) throw new Error('The receipt succeeded, but the position NFT was not found. Do not resubmit. Tx: ' + hash);
       const tokenId = (minted.args as { tokenId: bigint }).tokenId.toString();
       setCreatedPosition({ tokenId, tx: hash });
+      setCreateFlowStep('deposit');
       setNotice('Ammora liquidity position created and NFT verified. ' + baseSymbol + '/' + quoteSymbol + ' · ID ' + tokenId);
     } catch (error) { setMarketError(error instanceof Error ? error.message : 'Liquidity position creation failed or was cancelled.'); }
     finally { setCreatePositionLoading(false); }
