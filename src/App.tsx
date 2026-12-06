@@ -135,6 +135,7 @@ export default function App() {
   const [topUpQuoteAmount, setTopUpQuoteAmount] = useState('');
   const [topUpLoading, setTopUpLoading] = useState(false);
   const [topUpTx, setTopUpTx] = useState('');
+  const [, setQuoteResult] = useState<unknown>(null);
   const [quoteDirection, setQuoteDirection] = useState<'quote-to-base' | 'base-to-quote'>('base-to-quote');
   const [quoteError, setQuoteError] = useState('');
   const [swapReview, setSwapReview] = useState<SwapReview | null>(null);
