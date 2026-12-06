@@ -111,3 +111,58 @@
 .token-picker-row>span{display:grid;gap:3px;flex:1}.token-picker-row b{font-size:12px}.token-picker-row small{color:#8d9db4;font-size:10px}
 .token-picker-note{margin:5px 0 0;color:#8192aa;font-size:9px;line-height:1.5}
 @media(max-width:520px){.pools-stats-grid{gap:7px}.pools-stat{padding:11px}.pools-stat strong{font-size:15px}.pools-stat-wide{padding:13px}.more-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.more-card{min-height:160px}}
+
+
+/* Create Pool: price-range and deposit wizard */
+.create-pool-panel{max-width:760px;text-align:left;padding:24px}
+.create-flow-heading{display:flex;align-items:center;gap:13px;text-align:left}
+.create-flow-heading .empty-icon{margin:0;flex:0 0 48px}
+.create-flow-heading h2{margin:0 0 5px;color:#edf3ff;font-size:19px}
+.create-flow-heading p{margin:0;color:#899bb4;font-size:11px;line-height:1.6}
+.create-pool-summary{max-width:760px;padding:20px 22px;background:linear-gradient(155deg,#121d2d,#0e1725);border:1px solid #26364b;border-radius:17px}
+.create-pair-title{display:flex;align-items:center;gap:13px}
+.create-pair-icons{display:flex;align-items:center}
+.create-pair-icons img{width:42px;height:42px;object-fit:contain;border-radius:50%;background:#19283d;border:2px solid #0e1725}
+.create-pair-icons img+img{margin-left:-9px}
+.create-pair-title h2{margin:0;color:#f2f6ff;font-size:23px;letter-spacing:-.04em}
+.create-pair-title span{display:block;margin-top:4px;color:#92a4bf;font-size:11px}
+.create-stat-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-top:19px}
+.create-stat-grid>div{display:grid;gap:5px;padding:12px 10px;border-radius:11px;background:#0a1320;text-align:center}
+.create-stat-grid span{font-size:10px;color:#91a1b8}
+.create-stat-grid b{font-size:18px;color:#edf3ff}
+.create-stat-grid small{font-size:9px;color:#667a97}
+.create-step-tabs{display:grid;grid-template-columns:1fr 1fr;gap:7px;padding:6px;background:#0b1422;border:1px solid #26364b;border-radius:14px}
+.create-step-tabs button{border:0;border-radius:999px;padding:13px 8px;background:transparent;color:#94a5bd;font-size:13px;font-weight:800}
+.create-step-tabs button.active{background:#364153;color:#fff;box-shadow:0 4px 14px #0003}
+.create-range-card,.create-deposit-card{max-width:760px;padding:23px;background:linear-gradient(155deg,#121d2d,#0e1725);border:1px solid #26364b;border-radius:17px;text-align:left}
+.create-range-card h2,.create-deposit-card h2{margin:0 0 8px;color:#f2f6ff;font-size:20px}
+.create-current-price{margin:0;color:#a5b4ca;font-size:13px}
+.create-current-price b{color:#f3f7ff;font-family:'DM Mono',monospace}
+.range-control-row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:24px 0 18px}
+.range-control{display:grid;gap:8px;color:#8fa1bb;font-size:11px}
+.range-control>div{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px;border:1px solid #30445f;border-radius:11px;background:#0a1320}
+.range-control button{width:31px;height:31px;border:1px solid #344967;border-radius:8px;background:#19283d;color:#eaf1ff;font-size:19px}
+.range-control b{color:#f3f7ff;font-size:14px;font-family:'DM Mono',monospace}
+.range-visual{height:145px;position:relative;display:flex;align-items:flex-end;justify-content:center;overflow:hidden;margin:8px 0 18px;border-bottom:2px solid #f36c16;background:linear-gradient(180deg,#111e30,#0b1422);border-radius:12px 12px 0 0}
+.range-band{position:absolute;left:18%;right:18%;top:0;bottom:0;background:#53647d55;border-left:3px solid #8496b0;border-right:3px solid #8496b0}
+.range-center-line{position:absolute;left:50%;top:0;bottom:0;border-left:2px dashed #f36c16}
+.range-edge{position:absolute;bottom:0;width:7px;height:12px;background:#f36c16;border-radius:3px 3px 0 0}
+.range-edge-left{left:18%}.range-edge-right{right:18%}
+.range-current-label{position:absolute;top:9px;left:50%;transform:translateX(-50%);padding:5px 9px;border-radius:999px;background:#364153;color:#fff;font-size:10px;white-space:nowrap}
+.range-price-values{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.range-price-values>div{display:grid;gap:5px;padding:13px;border:1px solid #293b53;border-radius:12px;background:#0a1320}
+.range-price-values span,.deposit-range-summary span{color:#8fa1bb;font-size:11px;font-weight:700}
+.range-price-values b{color:#f2f6ff;font:700 17px 'DM Mono',monospace;overflow-wrap:anywhere}
+.range-price-values small{color:#9eacc0;font-size:11px}
+.create-range-note,.create-deposit-card>p{color:#8b9bb3;font-size:10px;line-height:1.7;margin:14px 0}
+.create-deposit-card label{display:grid;gap:8px;margin-top:14px;color:#9bacc4;font-size:11px;font-weight:700}
+.create-deposit-input{width:100%;padding:15px 14px;border:1px solid #30445f;border-radius:11px;background:#0a1320;color:#f2f6ff;font-size:19px;outline:none}
+.create-deposit-input:focus{border-color:#7299db}
+.deposit-range-summary{display:grid;gap:7px;margin-top:17px;padding:13px;border:1px solid #293b53;border-radius:11px;background:#0a1320}
+.deposit-range-summary b{color:#edf3ff;font-size:11px;overflow-wrap:anywhere}
+.deposit-range-summary button{justify-self:start;padding:0;border:0;background:transparent;color:#9bbcff;font-size:11px;font-weight:700}
+.created-position-result{display:grid;gap:7px;margin-top:15px;padding:13px;border:1px solid #26744f;border-radius:11px;background:#102b22;color:#d6f8e7;font-size:12px}
+.created-position-result a{color:#a8d8ff;font-size:11px}
+@media(max-width:520px){.create-pool-panel,.create-range-card,.create-deposit-card{padding:18px 15px}.create-stat-grid{gap:6px}.create-stat-grid>div{padding:10px 5px}.create-stat-grid b{font-size:15px}.create-stat-grid small{font-size:8px}.range-control-row{gap:8px}.range-control>div{gap:3px}.range-control button{width:27px;height:29px}.range-control b{font-size:12px}.range-price-values b{font-size:14px}}
+
+.explore-footer{display:flex;flex-direction:column;align-items:center;gap:6px;padding:28px 16px 22px;margin-top:28px;border-top:1px solid #26364b;text-align:center}.explore-sdk-credit{display:block;color:#71839d;font-size:10px;letter-spacing:.08em;text-transform:uppercase}

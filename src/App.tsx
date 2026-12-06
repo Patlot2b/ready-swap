@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPublicClient, createWalletClient, custom, defineChain, erc20Abi, formatEther, formatUnits, getAddress, http, isAddress, parseAbi, parseEventLogs, parseUnits, zeroAddress } from 'viem';
 import { ALMMClient, ALMMFactoryClient, almmFactoryAbi, almmPositionManagerAbi, buildRegisterStandardToken, getALMMBinIdFromPriceX128, planERC20Approvals, minOutFromSlippage } from '@ammora-protocol/sdk';
-import { ArrowDownUp, ArrowLeftRight, BarChart3, ChevronDown, CircleHelp, Clock3, Compass, Droplets, Globe2, LayoutGrid, LockKeyhole, PieChart, Search, Settings2, ShieldCheck, Wallet, X } from 'lucide-react';
+import { ArrowDownUp, ArrowLeftRight, BarChart3, ChevronDown, CircleHelp, Compass, Droplets, Globe2, LayoutGrid, LockKeyhole, PieChart, Search, Settings2, ShieldCheck, Wallet, X } from 'lucide-react';
 import { READY_TOKEN_ADDRESS, GIWA_WETH_ADDRESS, TOKEN_REGISTRY } from './tokenRegistry';
 import { ammoraClientOptions, ammoraDeployment, ammoraRegistryAddress } from './ammoraDeployment';
 
@@ -118,6 +118,10 @@ export default function App() {
   const [marketQuote, setMarketQuote] = useState<string>(READY_TOKEN_ADDRESS);
   const [marketBinStep, setMarketBinStep] = useState('10');
   const [marketInitialPrice, setMarketInitialPrice] = useState('');
+  const [marketActiveBinId, setMarketActiveBinId] = useState<number | null>(null);
+  const [createFlowStep, setCreateFlowStep] = useState<'range' | 'deposit'>('range');
+  const [rangeLowerPercent, setRangeLowerPercent] = useState('10');
+  const [rangeUpperPercent, setRangeUpperPercent] = useState('10');
   const [marketLoading, setMarketLoading] = useState(false);
   const [marketError, setMarketError] = useState('');
   const [marketResult, setMarketResult] = useState<{ route: string; existingPool: string; predictedPool: string; issues: string[]; baseSymbol: string; quoteSymbol: string; baseDecimals: number; quoteDecimals: number; basePolicySupported: boolean; quotePolicySupported: boolean; initialBinId: number | null } | null>(null);
@@ -130,7 +134,6 @@ export default function App() {
   const [readyWalletAllowance, setReadyWalletAllowance] = useState<bigint | null>(null);
   const [positionBaseAmount, setPositionBaseAmount] = useState('');
   const [positionQuoteAmount, setPositionQuoteAmount] = useState('');
-  const [positionWidth, setPositionWidth] = useState('2');
   const [createPositionLoading, setCreatePositionLoading] = useState(false);
   const [createdPosition, setCreatedPosition] = useState<{ tokenId: string; tx: string } | null>(null);
   const [topUpTokenId, setTopUpTokenId] = useState('');
@@ -202,9 +205,9 @@ export default function App() {
   void [
     nativeBalance, chainLabel,
     BarChart3, setMarketBase, setMarketQuote, setMarketBinStep, setMarketInitialPrice,
-    marketLoading, marketError, createPoolLoading, createdPoolTx, setReadyProbeAmountRaw,
+    marketLoading, marketError, createPoolLoading, createdPoolTx, setReadyProbeAmountRaw, marketActiveBinId,
     readyRegistrationLoading, readyRegistrationTx, readyTokenSupported, readyWalletAllowance,
-    setPositionBaseAmount, setPositionQuoteAmount, setPositionWidth, createPositionLoading,
+    setPositionBaseAmount, setPositionQuoteAmount, createPositionLoading, rangeLowerPercent, rangeUpperPercent, createFlowStep, setCreateFlowStep,
     createdPosition, setTopUpTokenId, setTopUpBaseAmount, setTopUpQuoteAmount, topUpLoading,
     topUpTx, readyProbeAmountValue, discoverMarket, approveReadyRegistry, registerReadyToken,
     createAlmmPool, createAlmmPosition, addLiquidityToPosition,
@@ -529,6 +532,10 @@ export default function App() {
       setMarketError('Enter valid ERC-20 addresses for both tokens.');
       return;
     }
+    if (!/^(0|[1-9]\d*)(\.\d{1,18})?$/.test(marketInitialPrice) || Number(marketInitialPrice) <= 0) {
+      setMarketError('Enter an independently verified initial price (Quote per 1 Base) before continuing.');
+      return;
+    }
     const binStepBps = Number(marketBinStep);
     if (!Number.isInteger(binStepBps) || binStepBps < 1 || binStepBps > 400) {
       setMarketError('Bin step must be an integer between 1 and 400 bps.');
@@ -569,11 +576,16 @@ export default function App() {
       const factory = new ALMMFactoryClient(giwaPublicClient, factoryAddress, ammoraClientOptions);
       const preflight = await factory.getPoolCreationPreflight({ baseToken, quoteToken, binStepBps, activeId: initialBinId ?? 0 });
       const existing = preflight.existingPool.toLowerCase() !== zeroAddress.toLowerCase();
+      let activeBinId = initialBinId;
       if (existing) {
         const canonical = await giwaPublicClient.readContract({ address: factoryAddress, abi: almmFactoryAbi, functionName: 'isPool', args: [preflight.existingPool] });
         if (!canonical) throw new Error('A factory key was found, but the pool address failed the factory membership check.');
+        const existingPoolClient = new ALMMClient(giwaPublicClient, preflight.existingPool, ammoraDeployment.contracts.liquidityMarketMaker.positionManager, ammoraDeployment.contracts.liquidityMarketMaker.binLens, ammoraClientOptions);
+        const existingPoolState = await existingPoolClient.getPoolState();
+        activeBinId = existingPoolState.activeId;
         setPoolAddress(preflight.existingPool);
       }
+      setMarketActiveBinId(activeBinId);
       setMarketResult({
         route: existing ? 'existing-pool' : 'no-existing-pool',
         existingPool: existing ? preflight.existingPool : 'Not found',
@@ -591,6 +603,7 @@ export default function App() {
         quotePolicySupported,
         initialBinId,
       });
+      if (existing) setCreateFlowStep('range');
     } catch (error) {
       setMarketError(error instanceof Error ? error.message : 'Market discovery failed.');
     } finally {
@@ -755,7 +768,9 @@ export default function App() {
       const isPool = await giwaPublicClient.readContract({ address: factoryAddress, abi: almmFactoryAbi, functionName: 'isPool', args: [getAddress(creation.predictedPool)] });
       if (!isPool) throw new Error('The receipt succeeded, but the factory has not confirmed the pool. Do not resubmit. Tx: ' + hash);
       setPoolAddress(creation.predictedPool);
+      setMarketActiveBinId(marketResult.initialBinId);
       setMarketResult({ ...marketResult, route: 'existing-pool', existingPool: creation.predictedPool });
+      setCreateFlowStep('range');
       setNotice('ALMM pool created and verified by the factory. Tx: ' + hash);
     } catch (error) { setMarketError(error instanceof Error ? error.message : 'Pool creation was cancelled or failed.'); }
     finally { setCreatePoolLoading(false); }
@@ -766,8 +781,6 @@ export default function App() {
     setCreatedPosition(null);
     if (!account || !isTestnet || !getWalletProvider() || !isAddress(poolAddress)) { setMarketError('Connect your wallet to GIWA Sepolia and provide a pool address.'); return; }
     if (!/^\d+(\.\d+)?$/.test(positionBaseAmount) || !/^\d+(\.\d+)?$/.test(positionQuoteAmount) || (Number(positionBaseAmount) <= 0 && Number(positionQuoteAmount) <= 0)) { setMarketError('Enter a valid Base and/or Quote amount.'); return; }
-    const width = Number(positionWidth);
-    if (!Number.isInteger(width) || width < 1 || width > 32) { setMarketError('Position width must be an integer from 1 to 32 bins.'); return; }
     setCreatePositionLoading(true);
     try {
       const [activeChain, activeAccounts] = await Promise.all([getWalletProvider()!.request({ method: 'eth_chainId' }) as Promise<string>, getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>]);
@@ -787,9 +800,36 @@ export default function App() {
       ]);
       const totalBaseAmount = parseUnits(positionBaseAmount || '0', baseDecimals);
       const totalQuoteAmount = parseUnits(positionQuoteAmount || '0', quoteDecimals);
+      const lowerPercent = Number(rangeLowerPercent);
+      const upperPercent = Number(rangeUpperPercent);
+      if (!Number.isFinite(lowerPercent) || lowerPercent <= 0 || lowerPercent >= 100 || !Number.isFinite(upperPercent) || upperPercent <= 0 || upperPercent > 400) throw new Error('Price range must be greater than 0%; lower range must stay below 100% and upper range at or below 400%.');
+      if (!marketResult || marketResult.initialBinId === null || !/^(0|[1-9]\d*)(\.\d{1,18})?$/.test(marketInitialPrice)) throw new Error('Run pool preflight again and verify the reference price before depositing.');
+      const referencePriceX128 = parseUnits(marketInitialPrice, 18) * 2n ** 128n * 10n ** BigInt(quoteDecimals) / (10n ** 18n * 10n ** BigInt(baseDecimals));
+      const binDelta = state.activeId - marketResult.initialBinId;
+      const binNumerator = BigInt(10_000 + state.binStepBps);
+      const binDenominator = 10_000n;
+      let exponent = Math.abs(binDelta);
+      let numeratorPower = 1n;
+      let denominatorPower = 1n;
+      let numeratorBase = binNumerator;
+      let denominatorBase = binDenominator;
+      while (exponent > 0) {
+        if (exponent % 2 === 1) { numeratorPower *= numeratorBase; denominatorPower *= denominatorBase; }
+        numeratorBase *= numeratorBase;
+        denominatorBase *= denominatorBase;
+        exponent = Math.floor(exponent / 2);
+      }
+      const currentPriceX128 = binDelta >= 0
+        ? referencePriceX128 * numeratorPower / denominatorPower
+        : referencePriceX128 * denominatorPower / numeratorPower;
+      const lowerPriceX128 = currentPriceX128 * BigInt(Math.round((100 - lowerPercent) * 100)) / 10_000n;
+      const upperPriceX128 = currentPriceX128 * BigInt(Math.round((100 + upperPercent) * 100)) / 10_000n;
+      const lowerBinId = getALMMBinIdFromPriceX128(lowerPriceX128, state.binStepBps);
+      const upperBinId = getALMMBinIdFromPriceX128(upperPriceX128, state.binStepBps);
+      if (lowerBinId >= state.activeId || upperBinId <= state.activeId || lowerBinId >= upperBinId) throw new Error('The selected price range does not surround the current active bin. Adjust the range and try again.');
       const plan = await sdk.planCreateStrategyPosition({
-        lowerBinId: state.activeId - width,
-        upperBinId: state.activeId + width,
+        lowerBinId,
+        upperBinId,
         totalBaseAmount,
         totalQuoteAmount,
         strategy: 0,
@@ -817,6 +857,7 @@ export default function App() {
       if (!minted) throw new Error('The receipt succeeded, but the position NFT was not found. Do not resubmit. Tx: ' + hash);
       const tokenId = (minted.args as { tokenId: bigint }).tokenId.toString();
       setCreatedPosition({ tokenId, tx: hash });
+      setCreateFlowStep('deposit');
       setNotice('Ammora liquidity position created and NFT verified. ' + baseSymbol + '/' + quoteSymbol + ' · ID ' + tokenId);
     } catch (error) { setMarketError(error instanceof Error ? error.message : 'Liquidity position creation failed or was cancelled.'); }
     finally { setCreatePositionLoading(false); }
@@ -1269,7 +1310,9 @@ export default function App() {
   const filteredPickerTokens = TOKEN_REGISTRY.filter(token => token.enabled && token.address && `${token.name} ${token.symbol} ${token.address}`.toLowerCase().includes(tokenPickerSearch.trim().toLowerCase()));
   const swapInputSymbol = poolResult ? (quoteDirection === 'base-to-quote' ? poolResult.baseSymbol : poolResult.quoteSymbol) : (quoteDirection === 'base-to-quote' ? 'WETH' : 'READY');
   const swapOutputSymbol = poolResult ? (quoteDirection === 'base-to-quote' ? poolResult.quoteSymbol : poolResult.baseSymbol) : (quoteDirection === 'base-to-quote' ? 'READY' : 'WETH');
-
+  const createCurrentPrice = marketResult && marketActiveBinId !== null && marketResult.initialBinId !== null
+    ? Number(marketInitialPrice) * Math.pow(1 + Number(marketBinStep) / 10_000, marketActiveBinId - marketResult.initialBinId)
+    : Number(marketInitialPrice);
 
   return <div className="app-shell">
     <header className="topbar">
@@ -1281,7 +1324,7 @@ export default function App() {
       <div className="page-heading"><div><h1>{pageTitle}<span className="heading-period">.</span></h1><p>Trade, provide liquidity, and explore tokens on GIWA.</p></div></div>
       {notice && tab !== 'Swap' && <div className="notice" role="status"><CircleHelp size={16}/><span>{notice}</span><button onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={15}/></button></div>}
 
-      {tab === 'Explore' && <section className="explore-page"><div className="explore-toolbar"><div className="explore-network"><Globe2 size={16}/> GIWA Sepolia</div><label className="explore-search"><Search size={18}/><input value={exploreSearch} onChange={e => setExploreSearch(e.target.value)} placeholder="Search tokens" aria-label="Search tokens"/>{exploreSearch && <button type="button" className="search-clear" onClick={() => setExploreSearch('')} aria-label="Clear token search"><X size={15}/></button>}</label></div><div className="explore-summary"><span>{filteredExploreTokens.length} of {TOKEN_REGISTRY.length} tokens</span><span>Registry data only · no estimated prices</span></div>{filteredExploreTokens.length ? <div className="token-list">{filteredExploreTokens.map(token => <article className="token-row" key={token.symbol}><img className="token-avatar" src={token.symbol === 'USDCR' ? '/logos/usdcr-v2.svg' : `/logos/${token.symbol.toLowerCase()}.svg`} alt={`${token.symbol} logo`} loading="lazy"/><div className="token-meta"><b>{token.name}</b><span>{token.symbol}</span><small>{token.address ? shortAddress(token.address) : 'Address not configured'}</small></div><div className="token-state"><b className="good">Balance</b><span>{!account ? 'Connect wallet' : chainId !== GIWA_TESTNET_CHAIN_ID ? 'Switch to GIWA Sepolia' : `${exploreBalances[token.symbol] ?? 'Loading…'} ${token.symbol}`}</span></div></article>)}</div> : <div className="explore-empty"><Search size={22}/><b>No matching tokens</b><span>Try another token name, symbol, or contract address.</span><button className="secondary-button" onClick={() => setExploreSearch('')}>Clear search</button></div>}</section>}
+      {tab === 'Explore' && <section className="explore-page"><div className="explore-toolbar"><div className="explore-network"><Globe2 size={16}/> GIWA Sepolia</div><label className="explore-search"><Search size={18}/><input value={exploreSearch} onChange={e => setExploreSearch(e.target.value)} placeholder="Search tokens" aria-label="Search tokens"/>{exploreSearch && <button type="button" className="search-clear" onClick={() => setExploreSearch('')} aria-label="Clear token search"><X size={15}/></button>}</label></div><div className="explore-summary"><span>{filteredExploreTokens.length} of {TOKEN_REGISTRY.length} tokens</span><span>Registry data only · no estimated prices</span></div>{filteredExploreTokens.length ? <div className="token-list">{filteredExploreTokens.map(token => <article className="token-row" key={token.symbol}><img className="token-avatar" src={token.symbol === 'USDCR' ? '/logos/usdcr-v2.svg' : `/logos/${token.symbol.toLowerCase()}.svg`} alt={`${token.symbol} logo`} loading="lazy"/><div className="token-meta"><b>{token.name}</b><span>{token.symbol}</span><small>{token.address ? shortAddress(token.address) : 'Address not configured'}</small></div><div className="token-state"><b className="good">Balance</b><span>{!account ? 'Connect wallet' : chainId !== GIWA_TESTNET_CHAIN_ID ? 'Switch to GIWA Sepolia' : `${exploreBalances[token.symbol] ?? 'Loading…'} ${token.symbol}`}</span></div></article>)}</div> : <div className="explore-empty"><Search size={22}/><b>No matching tokens</b><span>Try another token name, symbol, or contract address.</span><button className="secondary-button" onClick={() => setExploreSearch('')}>Clear search</button></div>}<footer className="explore-footer"><a className="footer-brand" href="#top">READY SWAP</a><span>Independent DEX interface · GIWA</span><small className="explore-sdk-credit">Powered by Ammora SDK</small></footer></section>}
 
       {tab === 'Swap' && <section className="swap-layout swap-only">
         <div className="swap-card">
@@ -1341,34 +1384,68 @@ export default function App() {
       </section>}
 
       {tab === 'Create' && <section className="pool-page create-page">
-      <div className="empty-state market-discovery create-pool-panel">
-        <div className="empty-icon"><Droplets size={26}/></div><h2>Create an ALMM pool</h2>
-        <p>Creation is available only for enabled tokens supported by the Ammora Registry. Factory preflight runs first; no transaction is sent until you press Create pool and confirm it in your wallet.</p>
-        <div className="market-fields">
-          <label>Base token<button type="button" className="pool-token-picker-trigger" onClick={() => {setTokenPickerTarget('base');setTokenPickerSearch('');}}>{TOKEN_REGISTRY.find(token => token.address?.toLowerCase() === marketBase.toLowerCase())?.symbol ?? shortAddress(marketBase)} <span>Choose token ›</span></button></label>
-          <label>Quote token<button type="button" className="pool-token-picker-trigger" onClick={() => {setTokenPickerTarget('quote');setTokenPickerSearch('');}}>{TOKEN_REGISTRY.find(token => token.address?.toLowerCase() === marketQuote.toLowerCase())?.symbol ?? shortAddress(marketQuote)} <span>Choose token ›</span></button></label>
-          <label>Bin step (bps)<input value={marketBinStep} onChange={e => {setMarketBinStep(e.target.value);setMarketResult(null);}} inputMode="numeric"/></label>
-          <label>Initial price (Quote per 1 Base)<input value={marketInitialPrice} onChange={e => {setMarketInitialPrice(e.target.value);setMarketResult(null);}} inputMode="decimal" placeholder="Enter independently verified price"/></label>
+        <div className="empty-state market-discovery create-pool-panel">
+          <div className="create-flow-heading">
+            <div className="empty-icon"><Droplets size={25}/></div>
+            <div><h2>Create liquidity pool</h2><p>Choose a token pair, verify the factory, then set a range and deposit liquidity.</p></div>
+          </div>
+          <div className="market-fields">
+            <label>Base token<button type="button" className="pool-token-picker-trigger" onClick={() => {setTokenPickerTarget('base');setTokenPickerSearch('');}}>{TOKEN_REGISTRY.find(token => token.address?.toLowerCase() === marketBase.toLowerCase())?.symbol ?? shortAddress(marketBase)} <span>Choose token ›</span></button></label>
+            <label>Quote token<button type="button" className="pool-token-picker-trigger" onClick={() => {setTokenPickerTarget('quote');setTokenPickerSearch('');}}>{TOKEN_REGISTRY.find(token => token.address?.toLowerCase() === marketQuote.toLowerCase())?.symbol ?? shortAddress(marketQuote)} <span>Choose token ›</span></button></label>
+            <label>Bin step (bps)<input value={marketBinStep} onChange={e => {setMarketBinStep(e.target.value);setMarketResult(null);setMarketActiveBinId(null);setPoolAddress('');}} inputMode="numeric"/></label>
+            <label>Reference price (Quote per 1 Base)<input value={marketInitialPrice} onChange={e => {setMarketInitialPrice(e.target.value);setMarketResult(null);setMarketActiveBinId(null);setPoolAddress('');}} inputMode="decimal" placeholder="Enter independently verified price"/></label>
+          </div>
+          <button className="secondary-button market-button" onClick={discoverMarket} disabled={marketLoading}>{marketLoading ? 'Checking factory…' : 'Check pool availability'}</button>
+          {marketError && <p className="pool-error" role="alert">{marketError}</p>}
+          {marketResult && <div className="market-result">
+            <div><span>Pair</span><b>{marketResult.baseSymbol} / {marketResult.quoteSymbol}</b></div>
+            <div><span>Factory</span><b>{marketResult.route === 'existing-pool' ? 'Existing pool verified' : 'New pool can be created'}</b></div>
+            <div><span>Pool address</span><b>{shortAddress(marketResult.route === 'existing-pool' ? marketResult.existingPool : marketResult.predictedPool)}</b></div>
+            <div><span>Token policy</span><b>{marketResult.basePolicySupported && marketResult.quotePolicySupported ? 'Both tokens supported' : 'Policy check failed'}</b></div>
+            {marketResult.issues.map((issue,i)=><p className="pool-error" key={i}>{issue}</p>)}
+            {marketResult.route === 'no-existing-pool' && <button className="primary-button market-button" onClick={createAlmmPool} disabled={createPoolLoading || !account || !isTestnet || marketResult.issues.length > 0 || !marketResult.basePolicySupported || !marketResult.quotePolicySupported}>{createPoolLoading ? 'Creating pool…' : 'Create pool'}</button>}
+            {!account && <p>Connect your wallet to continue.</p>}
+            {account && !isTestnet && <button className="secondary-button" onClick={requestTestnetSwitch}>Switch to GIWA Sepolia</button>}
+            {createdPoolTx && <p>Pool transaction: <a href={'https://sepolia-explorer.giwa.io/tx/' + createdPoolTx} target="_blank" rel="noreferrer">{shortAddress(createdPoolTx)}</a></p>}
+          </div>}
         </div>
-        <button className="secondary-button market-button" onClick={discoverMarket} disabled={marketLoading}>{marketLoading ? 'Checking factory…' : 'Check pool availability'}</button>
-        {marketError && <p className="pool-error" role="alert">{marketError}</p>}
-        {marketResult && <div className="market-result">
-          <div><span>Pair</span><b>{marketResult.baseSymbol} / {marketResult.quoteSymbol}</b></div>
-          <div><span>Factory result</span><b>{marketResult.route === 'existing-pool' ? 'Pool already exists' : 'No existing pool'}</b></div>
-          <div><span>Predicted pool</span><b>{shortAddress(marketResult.predictedPool)}</b></div>
-          <div><span>Base / Quote policy</span><b>{marketResult.basePolicySupported ? 'Base supported' : 'Base unsupported'} · {marketResult.quotePolicySupported ? 'Quote supported' : 'Quote unsupported'}</b></div>
-          {marketResult.issues.map((issue,i)=><p className="pool-error" key={i}>{issue}</p>)}
-          {marketResult.route === 'existing-pool' && <p className="pool-readonly-note">A pool already exists for this pair and bin step. Use Pools to inspect it; no duplicate will be created.</p>}
-          <button className="primary-button market-button" onClick={createAlmmPool} disabled={createPoolLoading || !account || !isTestnet || marketResult.route !== 'no-existing-pool' || marketResult.issues.length > 0 || !marketResult.basePolicySupported || !marketResult.quotePolicySupported}>{createPoolLoading ? 'Waiting for wallet / confirmation…' : 'Create pool'}</button>
-          {!account && <p>Connect wallet to GIWA Sepolia to create a pool.</p>}
-          {account && !isTestnet && <button className="secondary-button" onClick={requestTestnetSwitch}>Switch to GIWA Sepolia</button>}
-          {createdPoolTx && <p>Transaction: <a href={'https://sepolia-explorer.giwa.io/tx/' + createdPoolTx} target="_blank" rel="noreferrer">{createdPoolTx}</a></p>}
-        </div>}
-      </div>
-        {tokenPickerTarget && <div className="token-picker-backdrop" role="presentation" onClick={() => setTokenPickerTarget(null)}><section className="token-picker-modal" role="dialog" aria-modal="true" aria-label="Select token" onClick={e => e.stopPropagation()}><div className="token-picker-heading"><button type="button" onClick={() => setTokenPickerTarget(null)} aria-label="Back">‹</button><div><b>Select token</b><small>Only enabled GIWA Sepolia assets are shown</small></div><button type="button" onClick={() => setTokenPickerTarget(null)} aria-label="Close">×</button></div><label className="token-picker-search"><Search size={16}/><input value={tokenPickerSearch} onChange={e => setTokenPickerSearch(e.target.value)} placeholder="Search name or paste address"/></label><div className="token-picker-list">{filteredPickerTokens.map(token => <button type="button" className="token-picker-row" key={token.symbol} onClick={() => {if(token.address){if(tokenPickerTarget==='base')setMarketBase(token.address);else setMarketQuote(token.address);setMarketResult(null);setTokenPickerTarget(null);}}}><img src={`/logos/${token.symbol.toLowerCase()}.svg`} alt=""/><span><b>{token.symbol}</b><small>{token.name}</small></span><small>GIWA Sepolia</small></button>)}</div><p className="token-picker-note">Unverified or disabled assets cannot be selected for pool creation.</p></section></div>}
+
+        {marketResult?.route === 'existing-pool' && marketResult.basePolicySupported && marketResult.quotePolicySupported && marketActiveBinId !== null && <>
+          <div className="create-pool-summary">
+            <div className="create-pair-title"><div className="create-pair-icons"><img src={`/logos/${marketResult.baseSymbol.toLowerCase()}.svg`} alt=""/><img src={`/logos/${marketResult.quoteSymbol.toLowerCase()}.svg`} alt=""/></div><div><h2>{marketResult.baseSymbol}/{marketResult.quoteSymbol}</h2><span>ALMM · {marketBinStep} bps bin step</span></div></div>
+            <div className="create-stat-grid"><div><span>Liquidity</span><b>—</b><small>Data unavailable</small></div><div><span>Volume 24h</span><b>—</b><small>Data unavailable</small></div><div><span>Fees 24h</span><b>—</b><small>Data unavailable</small></div></div>
+          </div>
+          <div className="create-step-tabs">
+            <button className={createFlowStep === 'range' ? 'active' : ''} onClick={() => setCreateFlowStep('range')}>1. Price range</button>
+            <button className={createFlowStep === 'deposit' ? 'active' : ''} onClick={() => setCreateFlowStep('deposit')}>2. Deposit</button>
+          </div>
+          {createFlowStep === 'range' && <div className="create-range-card">
+            <h2>Set price range</h2>
+            <p className="create-current-price">Current price: <b>{createCurrentPrice.toLocaleString(undefined,{maximumFractionDigits:8})}</b> {marketResult.quoteSymbol} per {marketResult.baseSymbol}</p>
+            <div className="range-control-row">
+              <div className="range-control"><span>Lower range</span><div><button type="button" onClick={() => setRangeLowerPercent(String(Math.max(1,Number(rangeLowerPercent)-1)))} aria-label="Decrease lower range">−</button><b>−{rangeLowerPercent}%</b><button type="button" onClick={() => setRangeLowerPercent(String(Math.min(99,Number(rangeLowerPercent)+1)))} aria-label="Increase lower range">+</button></div></div>
+              <div className="range-control"><span>Upper range</span><div><button type="button" onClick={() => setRangeUpperPercent(String(Math.max(1,Number(rangeUpperPercent)-1)))} aria-label="Decrease upper range">−</button><b>+{rangeUpperPercent}%</b><button type="button" onClick={() => setRangeUpperPercent(String(Math.min(400,Number(rangeUpperPercent)+1)))} aria-label="Increase upper range">+</button></div></div>
+            </div>
+            <div className="range-visual" aria-label="Selected price range preview"><div className="range-band"/><div className="range-center-line"/><div className="range-edge range-edge-left"/><div className="range-edge range-edge-right"/><span className="range-current-label">Current reference</span></div>
+            <div className="range-price-values"><div><span>Min price</span><b>{(createCurrentPrice*(1-Number(rangeLowerPercent)/100)).toLocaleString(undefined,{maximumFractionDigits:8})}</b><small>{marketResult.quoteSymbol} per {marketResult.baseSymbol}</small></div><div><span>Max price</span><b>{(createCurrentPrice*(1+Number(rangeUpperPercent)/100)).toLocaleString(undefined,{maximumFractionDigits:8})}</b><small>{marketResult.quoteSymbol} per {marketResult.baseSymbol}</small></div></div>
+            <p className="create-range-note">The range is converted to ALMM bins from the pool's active bin before the position is prepared. No liquidity is deposited in this step.</p>
+            <button className="primary-button market-button" onClick={() => setCreateFlowStep('deposit')}>Continue to deposit</button>
+          </div>}
+          {createFlowStep === 'deposit' && <div className="create-deposit-card">
+            <h2>Deposit tokens</h2><p>Enter the amounts to add within your selected price range.</p>
+            <label>{marketResult.baseSymbol} amount<input className="create-deposit-input" value={positionBaseAmount} onChange={e => setPositionBaseAmount(e.target.value)} inputMode="decimal" placeholder="0.0"/></label>
+            <label>{marketResult.quoteSymbol} amount<input className="create-deposit-input" value={positionQuoteAmount} onChange={e => setPositionQuoteAmount(e.target.value)} inputMode="decimal" placeholder="0.0"/></label>
+            <div className="deposit-range-summary"><span>Price range</span><b>{(Number(marketInitialPrice)*(1-Number(rangeLowerPercent)/100)).toLocaleString(undefined,{maximumFractionDigits:8})} – {(Number(marketInitialPrice)*(1+Number(rangeUpperPercent)/100)).toLocaleString(undefined,{maximumFractionDigits:8})} {marketResult.quoteSymbol}/{marketResult.baseSymbol}</b><button type="button" onClick={() => setCreateFlowStep('range')}>Edit range</button></div>
+            {createdPosition && <div className="created-position-result"><b>Liquidity position created · NFT #{createdPosition.tokenId}</b><a href={'https://sepolia-explorer.giwa.io/tx/' + createdPosition.tx} target="_blank" rel="noreferrer">View transaction</a></div>}
+            <button className="primary-button market-button" onClick={createAlmmPosition} disabled={createPositionLoading || !account || !isTestnet}>{createPositionLoading ? 'Preparing deposit / waiting for wallet…' : 'Approve & deposit liquidity'}</button>
+            {!account && <p>Connect your wallet to deposit liquidity.</p>}
+            {account && !isTestnet && <p className="pool-error">Switch to GIWA Sepolia before depositing.</p>}
+          </div>}
+        </>}
+        {tokenPickerTarget && <div className="token-picker-backdrop" role="presentation" onClick={() => setTokenPickerTarget(null)}><section className="token-picker-modal" role="dialog" aria-modal="true" aria-label="Select token" onClick={e => e.stopPropagation()}><div className="token-picker-heading"><button type="button" onClick={() => setTokenPickerTarget(null)} aria-label="Back">‹</button><div><b>Select token</b><small>Only enabled GIWA Sepolia assets are shown</small></div><button type="button" onClick={() => setTokenPickerTarget(null)} aria-label="Close">×</button></div><label className="token-picker-search"><Search size={16}/><input value={tokenPickerSearch} onChange={e => setTokenPickerSearch(e.target.value)} placeholder="Search name or paste address"/></label><div className="token-picker-list">{filteredPickerTokens.map(token => <button type="button" className="token-picker-row" key={token.symbol} onClick={() => {if(token.address){if(tokenPickerTarget==='base')setMarketBase(token.address);else setMarketQuote(token.address);setMarketResult(null);setMarketActiveBinId(null);setPoolAddress('');setTokenPickerTarget(null);}}}><img src={`/logos/${token.symbol.toLowerCase()}.svg`} alt=""/><span><b>{token.symbol}</b><small>{token.name}</small></span><small>GIWA</small></button>)}</div><p className="token-picker-note">Only verified enabled assets can be used for pool creation.</p></section></div>}
       </section>}
 
-      {tab === 'More' && <section className="more-page"><div className="more-grid">
+            {tab === 'More' && <section className="more-page"><div className="more-grid">
         <button className="more-card" type="button" onClick={() => setTab('Portfolio')}><PieChart/><b>Portfolio</b><span>View and manage your liquidity positions.</span></button>
         <a className="more-card" href="https://sepolia-bridge.giwa.io/" target="_blank" rel="noreferrer"><ArrowLeftRight/><b>Bridge</b><span>Bridge ETH between Ethereum Sepolia and GIWA.</span><small>GIWA bridge · Superbridge</small></a>
         <a className="more-card" href="https://faucet.giwa.io/" target="_blank" rel="noreferrer"><Droplets/><b>Faucet</b><span>Get free ETH for gas on GIWA.</span><small>Official GIWA faucet</small></a>
@@ -1377,7 +1454,6 @@ export default function App() {
 
       
     </main>
-    <footer><a className="footer-brand" href="#top">READY SWAP</a><span>Independent DEX interface · GIWA</span><span className="footer-right"><Clock3 size={13}/> Early development</span></footer>
     <nav className="bottom-nav" aria-label="Main navigation">{navItems.map(({name, icon: Icon}) => <button key={name} className={`bottom-nav-item ${tab === name ? 'active' : ''}`} onClick={() => setTab(name)} aria-current={tab === name ? 'page' : undefined}><Icon size={20}/><span>{name}</span></button>)}</nav>
   </div>;
 }
