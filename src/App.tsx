@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPublicClient, createWalletClient, custom, defineChain, erc20Abi, formatEther, formatUnits, getAddress, http, isAddress, parseAbi, parseEventLogs, parseUnits, zeroAddress } from 'viem';
 import { ALMMClient, ALMMFactoryClient, almmFactoryAbi, almmPositionManagerAbi, buildRegisterStandardToken, getALMMBinIdFromPriceX128, planERC20Approvals, minOutFromSlippage } from '@ammora-protocol/sdk';
-import { ArrowDownUp, ArrowLeftRight, BarChart3, ChevronDown, CircleHelp, Clock3, Compass, Droplets, Globe2, LayoutGrid, LockKeyhole, PieChart, Search, Settings2, ShieldCheck, Wallet, X } from 'lucide-react';
+import { ArrowDownUp, ArrowLeftRight, BarChart3, ChevronDown, CircleHelp, Clock3, Compass, Droplets, Globe2, LayoutGrid, LockKeyhole, Moon, PieChart, Search, Settings2, ShieldCheck, Sun, Wallet, X } from 'lucide-react';
 import { READY_TOKEN_ADDRESS, GIWA_WETH_ADDRESS, TOKEN_REGISTRY } from './tokenRegistry';
 import { ammoraClientOptions, ammoraDeployment, ammoraRegistryAddress } from './ammoraDeployment';
 
@@ -91,6 +91,7 @@ function shortAddress(value: string) { return `${value.slice(0, 6)}…${value.sl
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('Explore');
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => { try { return window.localStorage.getItem('ready-swap-theme') === 'light' ? 'light' : 'dark'; } catch { return 'dark'; } });
   const [exploreSearch, setExploreSearch] = useState('');
   const [poolSearch, setPoolSearch] = useState('');
   const [poolSortDescending, setPoolSortDescending] = useState(true);
@@ -191,6 +192,8 @@ export default function App() {
     return () => { cancelled = true; };
   }, [account]);
   
+  useEffect(() => { try { window.localStorage.setItem('ready-swap-theme', theme); } catch { /* Keep the selected theme for this session. */ } }, [theme]);
+
   const isTestnet = chainId === GIWA_TESTNET_CHAIN_ID;
   const readyProbeAmountValue = /^[1-9]\d*$/.test(readyProbeAmountRaw.trim()) ? BigInt(readyProbeAmountRaw.trim()) : 0n;
   const chainLabel = chainId === null ? 'Network not connected' : isTestnet ? 'GIWA Testnet' : `Unsupported network (${chainId})`;
@@ -1214,10 +1217,10 @@ export default function App() {
   const swapOutputSymbol = poolResult ? (quoteDirection === 'base-to-quote' ? poolResult.quoteSymbol : poolResult.baseSymbol) : (quoteDirection === 'base-to-quote' ? 'READY' : 'WETH');
 
 
-  return <div className="app-shell">
+  return <div className={`app-shell theme-${theme}`}>
     <header className="topbar">
       <a className="brand" href="#top" aria-label="READY SWAP home"><span className="brand-mark"><ArrowLeftRight size={21}/></span><span>READY<span className="brand-light"> SWAP</span><small>DECENTRALIZED EXCHANGE</small></span></a>
-      <div className="top-actions"><span className="network-pill"><span className="pulse-dot"/>GIWA</span>{account ? <><button className="wallet-button" onClick={() => setNotice(`Connected wallet: ${account}`)}><Wallet size={16}/>{shortAddress(account)}</button><button className="wallet-disconnect" onClick={disconnectWallet}>Disconnect</button></> : <button className="wallet-button" onClick={connectWallet} disabled={connecting}><Wallet size={16}/>{connecting ? 'Connecting…' : 'Connect wallet'}</button>}</div>
+      <div className="top-actions"><button type="button" className="theme-toggle" onClick={() => setTheme(value => value === 'dark' ? 'light' : 'dark')} aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} title={theme === 'dark' ? 'Light mode' : 'Dark mode'}>{theme === 'dark' ? <Sun size={16}/> : <Moon size={16}/>}<span>{theme === 'dark' ? 'Light' : 'Dark'}</span></button><span className="network-pill"><span className="pulse-dot"/>GIWA</span>{account ? <><button className="wallet-button" onClick={() => setNotice(`Connected wallet: ${account}`)}><Wallet size={16}/>{shortAddress(account)}</button><button className="wallet-disconnect" onClick={disconnectWallet}>Disconnect</button></> : <button className="wallet-button" onClick={connectWallet} disabled={connecting}><Wallet size={16}/>{connecting ? 'Connecting…' : 'Connect wallet'}</button>}</div>
     </header>
     <main id="top" className="main-content">
       <div className="eyebrow"><span className="eyebrow-line"/>THE GIWA ECOSYSTEM</div>
