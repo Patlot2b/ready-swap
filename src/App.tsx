@@ -99,6 +99,7 @@ export default function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => { try { return window.localStorage.getItem('ready-swap-theme') === 'light' ? 'light' : 'dark'; } catch { return 'dark'; } });
   const [exploreSearch, setExploreSearch] = useState('');
   const [poolSearch, setPoolSearch] = useState('');
+  const [poolDetailsOpen, setPoolDetailsOpen] = useState(false);
   const [poolSortDescending, setPoolSortDescending] = useState(true);
   const [tokenPickerTarget, setTokenPickerTarget] = useState<'base' | 'quote' | null>(null);
   const [tokenPickerSearch, setTokenPickerSearch] = useState('');
@@ -1280,7 +1281,7 @@ export default function App() {
         {poolLoading && <div className="pools-status">Discovering verified pools…</div>}
         {poolError && <p className="pool-error" role="alert">{poolError}</p>}
         {poolResult && filteredPoolMatches && <div className="pool-list">
-          <button type="button" className="pool-list-row" onClick={() => setTab('Swap')} aria-label={`Open ${poolResult.pair} swap`}>
+          <button type="button" className="pool-list-row" onClick={() => setPoolDetailsOpen(value => !value)} aria-expanded={poolDetailsOpen} aria-label={`Show ${poolResult.pair} pool details`}>
             <div className="pool-pair-logos">
               <img src={poolResult.baseSymbol === 'WETH' ? '/logos/weth.svg' : `/logos/${poolResult.baseSymbol.toLowerCase()}.svg`} alt="" />
               <img src={poolResult.quoteSymbol === 'READY' ? '/logos/ready.svg' : `/logos/${poolResult.quoteSymbol.toLowerCase()}.svg`} alt="" />
@@ -1293,6 +1294,18 @@ export default function App() {
             </div>
             <div className="pool-apr"><strong>—</strong><span>APR</span></div>
           </button>
+          {poolDetailsOpen && <section className="market-result pool-detail-panel" aria-label="Pool details">
+            <div className="pool-pair-title">WETH/READY pool details</div>
+            <div><span>Pool address</span><b>{poolAddress}</b></div>
+            <div><span>Active Bin</span><b>{poolResult.activeBin}</b></div>
+            <div><span>Bin Step</span><b>{poolResult.binStep} bps</b></div>
+            <div><span>Current fee</span><b>{poolResult.fee}</b></div>
+            <div><span>WETH reserve in active bin</span><b>{poolResult.activeBaseReserve} {poolResult.baseSymbol}</b></div>
+            <div><span>READY reserve in active bin</span><b>{poolResult.activeQuoteReserve} {poolResult.quoteSymbol}</b></div>
+            <div><span>Active-bin liquidity shares</span><b>{poolResult.activeBinShares}</b></div>
+            <button type="button" className="primary-button" onClick={() => { setTab('Swap'); setPoolDetailsOpen(false); }}>Open Swap</button>
+            <button type="button" className="secondary-button" onClick={() => setPoolDetailsOpen(false)}>Close details</button>
+          </section>}
         </div>}
         {poolResult && !filteredPoolMatches && <div className="pools-status">No pools match your search.</div>}
         {!poolLoading && !poolResult && !poolError && <div className="pools-status">No verified pool found yet. Pool discovery is still running.</div>}
