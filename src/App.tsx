@@ -91,7 +91,6 @@ function shortAddress(value: string) { return `${value.slice(0, 6)}…${value.sl
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('Explore');
-  const [moreSection, setMoreSection] = useState<'home' | 'portfolio'>('home');
   const [exploreSearch, setExploreSearch] = useState('');
   const [poolSearch, setPoolSearch] = useState('');
   const [poolSortDescending, setPoolSortDescending] = useState(true);
@@ -1261,7 +1260,7 @@ export default function App() {
   const navItems: { name: Tab; icon: typeof ArrowLeftRight }[] = [
     { name: 'Explore', icon: Compass }, { name: 'Swap', icon: ArrowLeftRight }, { name: 'Pools', icon: Droplets }, { name: 'Create', icon: Droplets }, { name: 'More', icon: LayoutGrid },
   ];
-  const pageTitle = useMemo(() => ({ Explore: 'Explore tokens', Swap: 'Swap tokens', Pools: 'Liquidity pools', Create: 'Create pool', Portfolio: 'Your portfolio', More: moreSection === 'portfolio' ? 'Your portfolio' : 'More options' })[tab], [tab, moreSection]);
+  const pageTitle = useMemo(() => ({ Explore: 'Explore tokens', Swap: 'Swap tokens', Pools: 'Liquidity pools', Create: 'Create pool', Portfolio: 'Your portfolio', More: 'More options' })[tab], [tab]);
   const filteredExploreTokens = useMemo(() => TOKEN_REGISTRY.filter(token => `${token.name} ${token.symbol} ${token.address ?? ''}`.toLowerCase().includes(exploreSearch.trim().toLowerCase())), [exploreSearch]);
   const filteredPoolMatches = !poolResult || `${poolResult.pair} ${poolAddress}`.toLowerCase().includes(poolSearch.trim().toLowerCase());
   const filteredPickerTokens = TOKEN_REGISTRY.filter(token => token.enabled && token.address && `${token.name} ${token.symbol} ${token.address}`.toLowerCase().includes(tokenPickerSearch.trim().toLowerCase()));
@@ -1363,7 +1362,7 @@ export default function App() {
           {account && !isTestnet && <button className="secondary-button" onClick={requestTestnetSwitch}>Switch to GIWA Sepolia</button>}
           {createdPoolTx && <p>Transaction: <a href={'https://sepolia-explorer.giwa.io/tx/' + createdPoolTx} target="_blank" rel="noreferrer">{createdPoolTx}</a></p>}
         </div>}
-      </div>}
+      </div>
         {tokenPickerTarget && <div className="token-picker-backdrop" role="presentation" onClick={() => setTokenPickerTarget(null)}><section className="token-picker-modal" role="dialog" aria-modal="true" aria-label="Select token" onClick={e => e.stopPropagation()}><div className="token-picker-heading"><button type="button" onClick={() => setTokenPickerTarget(null)} aria-label="Back">‹</button><div><b>Select token</b><small>Only enabled GIWA Sepolia assets are shown</small></div><button type="button" onClick={() => setTokenPickerTarget(null)} aria-label="Close">×</button></div><label className="token-picker-search"><Search size={16}/><input value={tokenPickerSearch} onChange={e => setTokenPickerSearch(e.target.value)} placeholder="Search name or paste address"/></label><div className="token-picker-list">{filteredPickerTokens.map(token => <button type="button" className="token-picker-row" key={token.symbol} onClick={() => {if(token.address){if(tokenPickerTarget==='base')setMarketBase(token.address);else setMarketQuote(token.address);setMarketResult(null);setTokenPickerTarget(null);}}}><img src={`/logos/${token.symbol.toLowerCase()}.svg`} alt=""/><span><b>{token.symbol}</b><small>{token.name}</small></span><small>GIWA Sepolia</small></button>)}</div><p className="token-picker-note">Unverified or disabled assets cannot be selected for pool creation.</p></section></div>}
       </section>}
 
