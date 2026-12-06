@@ -1217,7 +1217,7 @@ export default function App() {
   const swapOutputSymbol = poolResult ? (quoteDirection === 'base-to-quote' ? poolResult.quoteSymbol : poolResult.baseSymbol) : (quoteDirection === 'base-to-quote' ? 'READY' : 'WETH');
 
 
-  return <div className={`app-shell theme-${theme}`}>
+  return <div className={`app-shell theme-${theme} tab-${tab.toLowerCase()}`}>
     <header className="topbar">
       <a className="brand" href="#top" aria-label="READY SWAP home"><span className="brand-mark"><ArrowLeftRight size={21}/></span><span>READY<span className="brand-light"> SWAP</span><small>DECENTRALIZED EXCHANGE</small></span></a>
       <div className="top-actions"><button type="button" className="theme-toggle" onClick={() => setTheme(value => value === 'dark' ? 'light' : 'dark')} aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} title={theme === 'dark' ? 'Light mode' : 'Dark mode'}>{theme === 'dark' ? <Sun size={16}/> : <Moon size={16}/>}<span>{theme === 'dark' ? 'Light' : 'Dark'}</span></button><span className="network-pill"><span className="pulse-dot"/>GIWA</span>{account ? <><button className="wallet-button" onClick={() => setNotice(`Connected wallet: ${account}`)}><Wallet size={16}/>{shortAddress(account)}</button><button className="wallet-disconnect" onClick={disconnectWallet}>Disconnect</button></> : <button className="wallet-button" onClick={connectWallet} disabled={connecting}><Wallet size={16}/>{connecting ? 'Connecting…' : 'Connect wallet'}</button>}</div>
