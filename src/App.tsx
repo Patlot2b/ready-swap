@@ -1320,7 +1320,7 @@ export default function App() {
 
       
     </main>
-    <footer><a className="footer-brand" href="#top">READY SWAP</a><span>Independent DEX interface · GIWA</span><span className="footer-right"><Clock3 size={13}/> Early development</span></footer>
+    <footer><a className="footer-brand" href="#top">READY SWAP</a><span>Independent DEX interface · GIWA</span><span className="footer-right"><Clock3 size={13}/> Early development</span><span className="footer-powered">POWERED BY AMMORA SDK</span></footer>
     <nav className="bottom-nav" aria-label="Main navigation">{navItems.map(({name, icon: Icon}) => <button key={name} className={`bottom-nav-item ${tab === name ? 'active' : ''}`} onClick={() => setTab(name)} aria-current={tab === name ? 'page' : undefined}><Icon size={20}/><span>{name}</span></button>)}</nav>
   </div>;
 }
