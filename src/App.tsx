@@ -89,6 +89,11 @@ type SwapReview = {
 
 function shortAddress(value: string) { return `${value.slice(0, 6)}…${value.slice(-4)}`; }
 
+const LIQUIDITY_ADMIN_ADDRESSES = new Set([
+  '0x1924bbe55dca0715d25f8e5c07528ecade8e725b',
+  '0x4df840e837363ae6cc6f23dd9916ba25673af5c7',
+]);
+
 export default function App() {
   const [tab, setTab] = useState<Tab>('Explore');
   const [theme, setTheme] = useState<'dark' | 'light'>(() => { try { return window.localStorage.getItem('ready-swap-theme') === 'light' ? 'light' : 'dark'; } catch { return 'dark'; } });
@@ -98,6 +103,7 @@ export default function App() {
   const [tokenPickerTarget, setTokenPickerTarget] = useState<'base' | 'quote' | null>(null);
   const [tokenPickerSearch, setTokenPickerSearch] = useState('');
   const [account, setAccount] = useState('');
+  const canManageLiquidity = LIQUIDITY_ADMIN_ADDRESSES.has(account.toLowerCase());
   const [chainId, setChainId] = useState<number | null>(null);
   const [nativeBalance, setNativeBalance] = useState('—');
   const [exploreBalances, setExploreBalances] = useState<Record<string, string>>({});
@@ -717,6 +723,8 @@ export default function App() {
 
   async function createAlmmPool() {
     setMarketError('');
+    if (!LIQUIDITY_ADMIN_ADDRESSES.has(account.toLowerCase())) { setMarketError('Pool creation is restricted to the two authorized READY SWAP liquidity wallets.'); return; }
+
     setCreatedPoolTx('');
     if (!account || !isTestnet || !getWalletProvider()) { setMarketError('Connect your wallet to GIWA Sepolia before creating a pool.'); return; }
     const pairTokens = [marketBase.toLowerCase(), marketQuote.toLowerCase()];
@@ -766,6 +774,8 @@ export default function App() {
 
   async function createAlmmPosition() {
     setMarketError('');
+    if (!LIQUIDITY_ADMIN_ADDRESSES.has(account.toLowerCase())) { setMarketError('Creating liquidity positions is restricted to the two authorized READY SWAP liquidity wallets.'); return; }
+
     setCreatedPosition(null);
     if (!account || !isTestnet || !getWalletProvider() || !isAddress(poolAddress)) { setMarketError('Connect your wallet to GIWA Sepolia and provide a pool address.'); return; }
     if (!/^\d+(\.\d+)?$/.test(positionBaseAmount) || !/^\d+(\.\d+)?$/.test(positionQuoteAmount) || (Number(positionBaseAmount) <= 0 && Number(positionQuoteAmount) <= 0)) { setMarketError('Enter a valid Base and/or Quote amount.'); return; }
@@ -827,6 +837,8 @@ export default function App() {
 
   async function addLiquidityToPosition() {
     setMarketError('');
+    if (!LIQUIDITY_ADMIN_ADDRESSES.has(account.toLowerCase())) { setMarketError('Adding liquidity is restricted to the two authorized READY SWAP liquidity wallets.'); return; }
+
     setTopUpTx('');
     if (!account || !isTestnet || !getWalletProvider() || !isAddress(poolAddress)) { setMarketError('Connect your wallet to GIWA Sepolia and check the pool address.'); return; }
     if (!/^\d+$/.test(topUpTokenId) || BigInt(topUpTokenId || '0') <= 0n) { setMarketError('Enter a valid position NFT ID.'); return; }
@@ -1289,14 +1301,15 @@ export default function App() {
       {tab === 'Create' && <section className="pool-page create-page">
       <div className="empty-state market-discovery create-pool-panel">
         <div className="empty-icon"><Droplets size={26}/></div><h2>Create an ALMM pool</h2>
-        <p>Anyone can propose a pool with GIWA Sepolia ERC-20 tokens. READY SWAP does not require owner approval; both tokens must still pass the Ammora Registry policy and ALMM factory checks. No transaction is sent until the creator confirms it in their wallet.</p>
+        <p>Pool creation and liquidity management are temporarily restricted to two authorized wallets. Everyone can view this page and use Swap normally. Token policy and ALMM factory checks remain required.</p>
+         {!canManageLiquidity && <div className="liquidity-access-notice"><ShieldCheck size={18}/><span><b>View-only access</b><small>Only the two authorized READY SWAP wallets can create pools or add liquidity.</small></span></div>}
         <div className="market-fields">
-          <label>Base token<button type="button" className="pool-token-picker-trigger" onClick={() => {setTokenPickerTarget('base');setTokenPickerSearch('');}}>Choose from enabled tokens <span>Browse ›</span></button><input value={marketBase} onChange={e => {setMarketBase(e.target.value.trim());setMarketResult(null);}} placeholder="Paste any GIWA Sepolia ERC-20 address" spellCheck={false} /></label>
-          <label>Quote token<button type="button" className="pool-token-picker-trigger" onClick={() => {setTokenPickerTarget('quote');setTokenPickerSearch('');}}>Choose from enabled tokens <span>Browse ›</span></button><input value={marketQuote} onChange={e => {setMarketQuote(e.target.value.trim());setMarketResult(null);}} placeholder="Paste any GIWA Sepolia ERC-20 address" spellCheck={false} /></label>
-          <label>Bin step (bps)<input value={marketBinStep} onChange={e => {setMarketBinStep(e.target.value);setMarketResult(null);}} inputMode="numeric"/></label>
-          <label>Initial price (Quote per 1 Base)<input value={marketInitialPrice} onChange={e => {setMarketInitialPrice(e.target.value);setMarketResult(null);}} inputMode="decimal" placeholder="Enter independently verified price"/></label>
+          <label>Base token<button type="button" className="pool-token-picker-trigger" disabled={!canManageLiquidity} onClick={() => {setTokenPickerTarget('base');setTokenPickerSearch('');}}>Choose from enabled tokens <span>Browse ›</span></button><input disabled={!canManageLiquidity} value={marketBase} onChange={e => {setMarketBase(e.target.value.trim());setMarketResult(null);}} placeholder="Paste any GIWA Sepolia ERC-20 address" spellCheck={false} /></label>
+          <label>Quote token<button type="button" className="pool-token-picker-trigger" disabled={!canManageLiquidity} onClick={() => {setTokenPickerTarget('quote');setTokenPickerSearch('');}}>Choose from enabled tokens <span>Browse ›</span></button><input disabled={!canManageLiquidity} value={marketQuote} onChange={e => {setMarketQuote(e.target.value.trim());setMarketResult(null);}} placeholder="Paste any GIWA Sepolia ERC-20 address" spellCheck={false} /></label>
+          <label>Bin step (bps)<input disabled={!canManageLiquidity} value={marketBinStep} onChange={e => {setMarketBinStep(e.target.value);setMarketResult(null);}} inputMode="numeric"/></label>
+          <label>Initial price (Quote per 1 Base)<input disabled={!canManageLiquidity} value={marketInitialPrice} onChange={e => {setMarketInitialPrice(e.target.value);setMarketResult(null);}} inputMode="decimal" placeholder="Enter independently verified price"/></label>
         </div>
-        <button className="secondary-button market-button" onClick={discoverMarket} disabled={marketLoading}>{marketLoading ? 'Checking factory…' : 'Check pool availability'}</button>
+        <button className="secondary-button market-button" onClick={discoverMarket} disabled={marketLoading || !canManageLiquidity}>{marketLoading ? 'Checking factory…' : 'Check pool availability'}</button>
         {marketError && <p className="pool-error" role="alert">{marketError}</p>}
         {marketResult && <div className="market-result">
           <div><span>Pair</span><b>{marketResult.baseSymbol} / {marketResult.quoteSymbol}</b></div>
@@ -1305,7 +1318,7 @@ export default function App() {
           <div><span>Base / Quote policy</span><b>{marketResult.basePolicySupported ? 'Base supported' : 'Base unsupported'} · {marketResult.quotePolicySupported ? 'Quote supported' : 'Quote unsupported'}</b></div>
           {marketResult.issues.map((issue,i)=><p className="pool-error" key={i}>{issue}</p>)}
           {marketResult.route === 'existing-pool' && <p className="pool-readonly-note">A pool already exists for this pair and bin step. Use Pools to inspect it; no duplicate will be created.</p>}
-          <button className="primary-button market-button" onClick={createAlmmPool} disabled={createPoolLoading || !account || !isTestnet || marketResult.route !== 'no-existing-pool' || marketResult.issues.length > 0 || !marketResult.basePolicySupported || !marketResult.quotePolicySupported}>{createPoolLoading ? 'Waiting for wallet / confirmation…' : 'Create pool'}</button>
+          {canManageLiquidity ? <button className="primary-button market-button" onClick={createAlmmPool} disabled={createPoolLoading || !account || !isTestnet || marketResult.route !== 'no-existing-pool' || marketResult.issues.length > 0 || !marketResult.basePolicySupported || !marketResult.quotePolicySupported}>{createPoolLoading ? 'Waiting for wallet / confirmation…' : 'Create pool'}</button> : <p className="pool-readonly-note">Only the two authorized wallets can create this pool.</p>}
           {!account && <p>Connect wallet to GIWA Sepolia to create a pool.</p>}
           {account && !isTestnet && <button className="secondary-button" onClick={requestTestnetSwitch}>Switch to GIWA Sepolia</button>}
           {createdPoolTx && <p>Transaction: <a href={'https://sepolia-explorer.giwa.io/tx/' + createdPoolTx} target="_blank" rel="noreferrer">{createdPoolTx}</a></p>}
