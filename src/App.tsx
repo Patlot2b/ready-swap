@@ -135,11 +135,8 @@ export default function App() {
   const [topUpQuoteAmount, setTopUpQuoteAmount] = useState('');
   const [topUpLoading, setTopUpLoading] = useState(false);
   const [topUpTx, setTopUpTx] = useState('');
-  const [quoteAmount, setQuoteAmount] = useState('');
   const [quoteDirection, setQuoteDirection] = useState<'quote-to-base' | 'base-to-quote'>('base-to-quote');
-  const [quoteLoading, setQuoteLoading] = useState(false);
   const [quoteError, setQuoteError] = useState('');
-  const [quoteResult, setQuoteResult] = useState<{ input: string; output: string; minimum: string; unfilled: string; fee: string; partial: boolean } | null>(null);
   const [swapReview, setSwapReview] = useState<SwapReview | null>(null);
   const [swapActionLoading, setSwapActionLoading] = useState(false);
   const [swapTxHash, setSwapTxHash] = useState('');
@@ -1255,48 +1252,6 @@ export default function App() {
     setFromAmount('');
   }
 
-  async function getSwapQuote() {
-    setQuoteError('');
-    setQuoteResult(null);
-    if (!poolResult || !isAddress(poolAddress)) {
-      setQuoteError('Inspect an ALMM pool first.');
-      return;
-    }
-    if (!/^\d+(\.\d+)?$/.test(quoteAmount) || Number(quoteAmount) <= 0) {
-      setQuoteError('Enter a valid token amount greater than zero.');
-      return;
-    }
-    setQuoteLoading(true);
-    try {
-      const pool = getAddress(poolAddress);
-      const contracts = ammoraDeployment.contracts.liquidityMarketMaker;
-      const isCanonicalPool = await giwaPublicClient.readContract({ address: contracts.factory, abi: almmFactoryAbi, functionName: 'isPool', args: [pool] });
-      if (!isCanonicalPool) throw new Error('The pool is no longer verified by the ALMM Factory.');
-      const sdk = new ALMMClient(giwaPublicClient, pool, contracts.positionManager, contracts.binLens, ammoraClientOptions);
-      await requireAmmoraTokenPolicy(poolResult.baseToken, poolResult.quoteToken);
-      const baseForQuote = quoteDirection === 'base-to-quote';
-      const inputDecimals = baseForQuote ? poolResult.baseDecimals : poolResult.quoteDecimals;
-      const outputDecimals = baseForQuote ? poolResult.quoteDecimals : poolResult.baseDecimals;
-      const inputSymbol = baseForQuote ? poolResult.baseSymbol : poolResult.quoteSymbol;
-      const outputSymbol = baseForQuote ? poolResult.quoteSymbol : poolResult.baseSymbol;
-      const amountIn = parseUnits(quoteAmount, inputDecimals);
-      const quoted = await sdk.quoteExactInput(amountIn, baseForQuote);
-      const slippageBps = BigInt(Math.round(Number(slippage) * 100));
-      const minimumOut = minOutFromSlippage(quoted.amountOut, slippageBps);
-      setQuoteResult({
-        input: `${formatUnits(amountIn - quoted.amountInLeft, inputDecimals)} ${inputSymbol}`,
-        output: `${formatUnits(quoted.amountOut, outputDecimals)} ${outputSymbol}`,
-        minimum: `${formatUnits(minimumOut, outputDecimals)} ${outputSymbol}`,
-        unfilled: `${formatUnits(quoted.amountInLeft, inputDecimals)} ${inputSymbol}`,
-        fee: `${String(poolResult.fee)} · slippage ${slippage}%`,
-        partial: quoted.amountInLeft > 0n,
-      });
-    } catch (error) {
-      setQuoteError(error instanceof Error ? error.message : 'Unable to read the ALMM quote. Try again.');
-    } finally {
-      setQuoteLoading(false);
-    }
-  }
 
   const navItems: { name: Tab; icon: typeof ArrowLeftRight }[] = [
     { name: 'Explore', icon: Compass }, { name: 'Swap', icon: ArrowLeftRight }, { name: 'Pools', icon: Droplets }, { name: 'Portfolio', icon: PieChart }, { name: 'More', icon: LayoutGrid },
