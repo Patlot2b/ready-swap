@@ -1301,8 +1301,7 @@ export default function App() {
       {tab === 'Create' && <section className="pool-page create-page">
       <div className="empty-state market-discovery create-pool-panel">
         <div className="empty-icon"><Droplets size={26}/></div><h2>Create an ALMM pool</h2>
-        <p>Pool creation and liquidity management are temporarily restricted to two authorized wallets. Everyone can view this page and use Swap normally. Token policy and ALMM factory checks remain required.</p>
-         {!canManageLiquidity && <div className="liquidity-access-notice"><ShieldCheck size={18}/><span><b>View-only access</b><small>Only the two authorized READY SWAP wallets can create pools or add liquidity.</small></span></div>}
+        <p>Create and manage ALMM liquidity pools on GIWA.</p>
         <div className="market-fields">
           <label>Base token<button type="button" className="pool-token-picker-trigger" disabled={!canManageLiquidity} onClick={() => {setTokenPickerTarget('base');setTokenPickerSearch('');}}>Choose from enabled tokens <span>Browse ›</span></button><input disabled={!canManageLiquidity} value={marketBase} onChange={e => {setMarketBase(e.target.value.trim());setMarketResult(null);}} placeholder="Paste any GIWA Sepolia ERC-20 address" spellCheck={false} /></label>
           <label>Quote token<button type="button" className="pool-token-picker-trigger" disabled={!canManageLiquidity} onClick={() => {setTokenPickerTarget('quote');setTokenPickerSearch('');}}>Choose from enabled tokens <span>Browse ›</span></button><input disabled={!canManageLiquidity} value={marketQuote} onChange={e => {setMarketQuote(e.target.value.trim());setMarketResult(null);}} placeholder="Paste any GIWA Sepolia ERC-20 address" spellCheck={false} /></label>
@@ -1318,7 +1317,7 @@ export default function App() {
           <div><span>Base / Quote policy</span><b>{marketResult.basePolicySupported ? 'Base supported' : 'Base unsupported'} · {marketResult.quotePolicySupported ? 'Quote supported' : 'Quote unsupported'}</b></div>
           {marketResult.issues.map((issue,i)=><p className="pool-error" key={i}>{issue}</p>)}
           {marketResult.route === 'existing-pool' && <p className="pool-readonly-note">A pool already exists for this pair and bin step. Use Pools to inspect it; no duplicate will be created.</p>}
-          {canManageLiquidity ? <button className="primary-button market-button" onClick={createAlmmPool} disabled={createPoolLoading || !account || !isTestnet || marketResult.route !== 'no-existing-pool' || marketResult.issues.length > 0 || !marketResult.basePolicySupported || !marketResult.quotePolicySupported}>{createPoolLoading ? 'Waiting for wallet / confirmation…' : 'Create pool'}</button> : <p className="pool-readonly-note">Only the two authorized wallets can create this pool.</p>}
+          {canManageLiquidity ? <button className="primary-button market-button" onClick={createAlmmPool} disabled={createPoolLoading || !account || !isTestnet || marketResult.route !== 'no-existing-pool' || marketResult.issues.length > 0 || !marketResult.basePolicySupported || !marketResult.quotePolicySupported}>{createPoolLoading ? 'Waiting for wallet / confirmation…' : 'Create pool'}</button> : null}
           {!account && <p>Connect wallet to GIWA Sepolia to create a pool.</p>}
           {account && !isTestnet && <button className="secondary-button" onClick={requestTestnetSwitch}>Switch to GIWA Sepolia</button>}
           {createdPoolTx && <p>Transaction: <a href={'https://sepolia-explorer.giwa.io/tx/' + createdPoolTx} target="_blank" rel="noreferrer">{createdPoolTx}</a></p>}
