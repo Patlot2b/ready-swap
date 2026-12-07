@@ -1269,7 +1269,14 @@ export default function App() {
             <div><span>Minimum received</span><b>{swapReview.minimum}</b></div>
             <div><span>Approval requirements</span><b>{swapReview.approvals.length ? swapReview.approvals.map(a => `${shortAddress(a.token)} → ${shortAddress(a.spender)} · ${a.amount}`).join('; ') : 'None'}</b></div>
           </div>}
-          {swapTxHash && <p className="safety-note">Transaction: {swapTxHash}</p>}
+          {swapTxHash && <div className="swap-transaction" role="status" aria-live="polite">
+            <div className="swap-transaction-heading"><b>Transaction submitted</b><span>Hash</span></div>
+            <code className="swap-transaction-hash">{swapTxHash}</code>
+            <div className="swap-transaction-actions">
+              <button type="button" className="secondary-button" onClick={() => { void navigator.clipboard?.writeText(swapTxHash).then(() => setNotice('Transaction hash copied.')).catch(() => setNotice('Could not copy automatically. Select and copy the hash above.')); }}>Copy hash</button>
+              <a className="secondary-button" href={'https://sepolia-explorer.giwa.io/tx/' + swapTxHash} target="_blank" rel="noreferrer">View on explorer ↗</a>
+            </div>
+          </div>}
           {account && !isTestnet && <button className="secondary-button" onClick={requestTestnetSwitch}>Switch wallet to GIWA Testnet</button>}
           <div className="safety-note"><LockKeyhole size={13}/> Only verified ALMM pools are supported. Approvals are limited to the planned amounts, quotes are rechecked before submission, and the wallet requests confirmation for every transaction.</div>
         </div>
