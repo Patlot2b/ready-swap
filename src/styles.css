@@ -227,3 +227,13 @@ body:has(.app-shell.theme-light){background:#f4f7fc}
 .theme-light .create-pool-panel .market-fields input:disabled,
 .theme-light .create-pool-panel .pool-token-picker-trigger:disabled{background:#f0f3f8!important;border-color:#e0e6ef!important;color:#8b98aa!important;opacity:1;cursor:not-allowed}
 .theme-light .create-pool-panel .pool-token-picker-trigger:disabled span{color:#a0aaba!important}
+
+
+/* Make the full swap transaction hash readable on narrow screens. */
+.swap-transaction{margin-top:14px;padding:13px;border:1px solid #304766;border-radius:10px;background:#0a1320;min-width:0}
+.swap-transaction-heading{display:flex;justify-content:space-between;gap:10px;margin-bottom:9px;color:#cbd9ef;font-size:10px}
+.swap-transaction-heading span{color:#8192aa}
+.swap-transaction-hash{display:block;width:100%;min-width:0;color:#a9c8ff;font:10px/1.7 'DM Mono',monospace;overflow-wrap:anywhere;word-break:break-word;white-space:normal;user-select:text}
+.swap-transaction-actions{display:flex;gap:8px;margin-top:11px}
+.swap-transaction-actions .secondary-button{width:auto;flex:1;margin:0;text-align:center;text-decoration:none;display:flex;align-items:center;justify-content:center;min-width:0}
+@media(max-width:420px){.swap-transaction-actions{flex-direction:column}.swap-transaction-actions .secondary-button{width:100%}}
