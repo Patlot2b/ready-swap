@@ -87,6 +87,28 @@ type SwapReview = {
   approvals: { token: string; spender: string; amount: string }[];
 };
 
+function describeViemError(error: unknown): string {
+  const parts: string[] = [];
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current && !seen.has(current); depth += 1) {
+    seen.add(current);
+    if (typeof current === 'string') {
+      parts.push(current);
+      break;
+    }
+    if (typeof current !== 'object') break;
+    const item = current as Record<string, unknown>;
+    for (const key of ['shortMessage', 'details', 'reason', 'message', 'data']) {
+      const value = item[key];
+      if (typeof value === 'string' && value && !parts.includes(value)) parts.push(value);
+    }
+    current = item.cause;
+  }
+  const detail = parts.join(' | ').slice(0, 1200);
+  return detail || 'Unknown wallet or contract error. Check the transaction simulation and RPC response.';
+}
+
 function shortAddress(value: string) { return `${value.slice(0, 6)}…${value.slice(-4)}`; }
 
 function formatPoolSpotPrice(value: number): string {
@@ -1133,7 +1155,7 @@ export default function App() {
       setSwapReview(review);
       await executeSwap(review);
     } catch (error) {
-      setQuoteError(error instanceof Error ? error.message : 'Unable to prepare the swap.');
+      setQuoteError(error instanceof Error ? error.message : describeViemError(error));
     } finally {
       setSwapActionLoading(false);
     }
@@ -1223,11 +1245,15 @@ export default function App() {
         || accountsBeforeSwap[0]?.toLowerCase() !== account.toLowerCase()) {
         throw new Error('The wallet changed after approval. Swap cancelled; check the network and account before preparing again.');
       }
-      await giwaPublicClient.call({
-        account: walletAccount,
-        to: plan.transaction.to,
-        data: plan.transaction.data,
-      });
+      try {
+        await giwaPublicClient.call({
+          account: walletAccount,
+          to: plan.transaction.to,
+          data: plan.transaction.data,
+        });
+      } catch (simulationError) {
+        throw new Error(`Ammora swap preflight simulation reverted. No swap transaction was sent. ${describeViemError(simulationError)}`);
+      }
       const hash = await wallet.sendTransaction({
         account: walletAccount,
         chain: giwaPublicClient.chain,
@@ -1245,7 +1271,7 @@ export default function App() {
       setSwapReview(null);
       await refreshWallet();
     } catch (error) {
-      setQuoteError(error instanceof Error ? error.message : 'Swap failed or was cancelled in the wallet.');
+      setQuoteError(error instanceof Error ? error.message : describeViemError(error));
     } finally {
       setSwapActionLoading(false);
     }
