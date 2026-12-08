@@ -1112,6 +1112,10 @@ export default function App() {
         || livePoolState.quoteToken.toLowerCase() !== poolResult.quoteToken.toLowerCase()) {
         throw new Error('The pool token pair changed or the pool address does not match the inspection result. Inspect the pool again.');
       }
+      // Check the live Ammora Registry policy before generating a quote. A pool
+      // may still be readable and quoteable while one of its assets is not
+      // admitted for trading; never present such a quote as executable.
+      await requireAmmoraTokenPolicy(livePoolState.baseToken, livePoolState.quoteToken);
       const baseForQuote = quoteDirection === 'base-to-quote';
       const inputDecimals = baseForQuote ? poolResult.baseDecimals : poolResult.quoteDecimals;
       const outputDecimals = baseForQuote ? poolResult.quoteDecimals : poolResult.baseDecimals;
