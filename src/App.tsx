@@ -432,12 +432,26 @@ export default function App() {
           deadline: BigInt(Math.floor(Date.now() / 1000) + 600),
         });
         if (cancelled) return;
+        const quotedOutput = formatUnits(plan.quote.amountOut, outputDecimals);
+        const spotPrice = baseForQuote
+          ? poolResult.spotPriceQuotePerBase
+          : poolResult.spotPriceBasePerQuote;
+        const spotExpectedOutput = Number(formatUnits(amountIn, inputDecimals)) * spotPrice;
+        const quotedOutputNumber = Number(quotedOutput);
+        const spotDeviationPercent = Number.isFinite(spotExpectedOutput) && spotExpectedOutput > 0
+          ? ((spotExpectedOutput - quotedOutputNumber) / spotExpectedOutput) * 100
+          : null;
+        const deviationLabel = spotDeviationPercent === null
+          ? 'spot comparison unavailable'
+          : `vs spot: ${spotDeviationPercent >= 0 ? '+' : ''}${spotDeviationPercent.toFixed(2)}%`;
         if (plan.quote.amountInLeft > 0n) {
           setSwapQuotePreview('');
-          setSwapQuotePreviewStatus('Insufficient pool liquidity for the full amount.');
+          setSwapQuotePreviewStatus(
+            `Insufficient liquidity for full fill · unfilled: ${formatUnits(plan.quote.amountInLeft, inputDecimals)} ${baseForQuote ? poolResult.baseSymbol : poolResult.quoteSymbol}`,
+          );
         } else {
-          setSwapQuotePreview(formatUnits(plan.quote.amountOut, outputDecimals));
-          setSwapQuotePreviewStatus(`Estimated receive: ${outputSymbol}`);
+          setSwapQuotePreview(quotedOutput);
+          setSwapQuotePreviewStatus(`Est. receive: ${outputSymbol} · ${deviationLabel}`);
         }
       } catch (error) {
         if (!cancelled) {
