@@ -1168,7 +1168,7 @@ export default function App() {
           throw new Error('Current quote is below 14,500 READY. Swap cancelled; the requested minimum cannot be guaranteed at this price.');
         }
         const difference = plan.quote.amountOut - targetMinimum;
-        slippageBps = Number((difference * 10000n + plan.quote.amountOut - 1n) / plan.quote.amountOut);
+        slippageBps = Number((difference * 10000n) / plan.quote.amountOut);
         if (slippageBps >= 10000) throw new Error('Calculated minimum-output tolerance is invalid.');
         plan = await sdk.planSwapExactInput({
           includedAmountIn,
