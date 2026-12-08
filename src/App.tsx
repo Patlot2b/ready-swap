@@ -128,7 +128,7 @@ export default function App() {
   const [notice, setNotice] = useState('Connect your wallet to get started on GIWA Testnet.');
   const [poolAddress, setPoolAddress] = useState('');
   const [poolLoading, setPoolLoading] = useState(false);
-  const [poolResult, setPoolResult] = useState<{ pair: string; binStep: string; activeBin: string; fee: string; status: string; baseToken: `0x${string}`; quoteToken: `0x${string}`; baseSymbol: string; quoteSymbol: string; baseDecimals: number; quoteDecimals: number; activeBaseReserve: string; activeQuoteReserve: string; activeBinShares: string; spotPriceQuotePerBase: number; spotPriceBasePerQuote: number } | null>(null);
+  const [poolResult, setPoolResult] = useState<{ pair: string; binStep: string; activeBin: string; fee: string; status: string; baseToken: `0x${string}`; quoteToken: `0x${string}`; baseSymbol: string; quoteSymbol: string; baseDecimals: number; quoteDecimals: number; activeBaseReserve: string; activeQuoteReserve: string; totalBaseBalance: string; totalQuoteBalance: string; activeBinShares: string; spotPriceQuotePerBase: number; spotPriceBasePerQuote: number } | null>(null);
   const [poolError, setPoolError] = useState('');
   // Canonical ALMM order: GIWA WETH (0x42...) is below READY (0xcd...).
   const [marketBase, setMarketBase] = useState<string>(GIWA_WETH_ADDRESS);
@@ -488,12 +488,15 @@ export default function App() {
       const isCanonicalPool = await giwaPublicClient.readContract({ address: contracts.factory, abi: almmFactoryAbi, functionName: 'isPool', args: [pool] });
       if (!isCanonicalPool) throw new Error('This address is not registered with the ALMM factory on the selected GIWA deployment.');
       const state = await sdk.getPoolState();
-      const [baseSymbol, quoteSymbol, baseDecimals, quoteDecimals, activeBin] = await Promise.all([
+      const [baseSymbol, quoteSymbol, baseDecimals, quoteDecimals, activeBin, totalBaseRaw, totalQuoteRaw] = await Promise.all([
         giwaPublicClient.readContract({ address: state.baseToken, abi: erc20Abi, functionName: 'symbol' }),
         giwaPublicClient.readContract({ address: state.quoteToken, abi: erc20Abi, functionName: 'symbol' }),
         giwaPublicClient.readContract({ address: state.baseToken, abi: erc20Abi, functionName: 'decimals' }),
         giwaPublicClient.readContract({ address: state.quoteToken, abi: erc20Abi, functionName: 'decimals' }),
         giwaPublicClient.readContract({ address: pool, abi: almmBinPoolAbi, functionName: 'bins', args: [state.activeId] }),
+        // Pool contract balances aggregate token holdings across every bin, not just the active bin.
+        giwaPublicClient.readContract({ address: state.baseToken, abi: erc20Abi, functionName: 'balanceOf', args: [pool] }),
+        giwaPublicClient.readContract({ address: state.quoteToken, abi: erc20Abi, functionName: 'balanceOf', args: [pool] }),
       ]);
       const [activeBaseRaw, activeQuoteRaw, , activeSharesRaw] = activeBin as readonly [bigint, bigint, bigint, bigint, ...unknown[]];
       setPoolResult({
@@ -510,6 +513,8 @@ export default function App() {
         quoteDecimals,
         activeBaseReserve: formatUnits(activeBaseRaw, baseDecimals),
         activeQuoteReserve: formatUnits(activeQuoteRaw, quoteDecimals),
+        totalBaseBalance: formatUnits(totalBaseRaw, baseDecimals),
+        totalQuoteBalance: formatUnits(totalQuoteRaw, quoteDecimals),
         activeBinShares: activeSharesRaw.toString(),
         spotPriceQuotePerBase: Math.pow(1 + state.binStepBps / 10_000, state.activeId) * Math.pow(10, baseDecimals - quoteDecimals),
         spotPriceBasePerQuote: 1 / (Math.pow(1 + state.binStepBps / 10_000, state.activeId) * Math.pow(10, baseDecimals - quoteDecimals)),
@@ -1276,7 +1281,11 @@ export default function App() {
   const formatUsdPrice = (value: number | null) => value !== null && Number.isFinite(value) && value > 0
     ? new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: value >= 1 ? 2 : 8 }).format(value)
     : '—';
-  // This is the USD value of reserves in the active bin only, not whole-pool TVL.
+  // Whole-pool estimate from the pool contract's on-chain ERC-20 balances (all bins).
+  const wholePoolLockedUsd = hasVerifiedReadyPool && ethUsdPrice && readyUsdPrice && poolResult
+    ? Number(poolResult.totalBaseBalance) * ethUsdPrice + Number(poolResult.totalQuoteBalance) * readyUsdPrice
+    : null;
+  // Keep the active-bin subtotal separate so it is not confused with the full pool.
   const activeBinLockedUsd = hasVerifiedReadyPool && ethUsdPrice && readyUsdPrice && poolResult
     ? Number(poolResult.activeBaseReserve) * ethUsdPrice + Number(poolResult.activeQuoteReserve) * readyUsdPrice
     : null;
@@ -1329,7 +1338,7 @@ export default function App() {
 
       {tab === 'Pools' && <section className="pool-page pools-directory">
         <div className="pools-stats-grid">
-          <div className="pools-stat-wide"><span>Active-bin locked value</span><strong>{formatUsdPrice(activeBinLockedUsd)}</strong><small>{activeBinLockedUsd !== null ? 'USD estimate from on-chain active-bin reserves' : 'Waiting for verified WETH/READY and USD prices'}</small></div>
+          <div className="pools-stat-wide"><span>Total Pool Value (USD)</span><strong>{formatUsdPrice(wholePoolLockedUsd)}</strong><small>{wholePoolLockedUsd !== null ? 'Estimate from on-chain WETH + READY balances held by the pool contract' : 'Waiting for verified WETH/READY and USD prices'}</small></div>
           <div className="pools-stat"><span>24h Volume</span><strong>—</strong></div>
           <div className="pools-stat"><span>24h Fees</span><strong>—</strong></div>
           <div className="pools-stat"><span>Pools</span><strong>{poolResult ? '1' : '—'}</strong></div>
@@ -1368,8 +1377,11 @@ export default function App() {
             <div><span>WETH reserve in active bin</span><b>{poolResult.activeBaseReserve} {poolResult.baseSymbol}</b></div>
             <div><span>READY reserve in active bin</span><b>{poolResult.activeQuoteReserve} {poolResult.quoteSymbol}</b></div>
             <div><span>Active-bin liquidity shares</span><b>{poolResult.activeBinShares}</b></div>
-            <div><span>Active-bin locked value (USD)</span><b>{formatUsdPrice(activeBinLockedUsd)}</b></div>
-            <div><span>Value calculation</span><b>WETH reserve × ETH/USD + READY reserve × READY/USD</b></div>
+            <div><span>Total WETH held by pool (all bins)</span><b>{poolResult.totalBaseBalance} {poolResult.baseSymbol}</b></div>
+            <div><span>Total READY held by pool (all bins)</span><b>{poolResult.totalQuoteBalance} {poolResult.quoteSymbol}</b></div>
+            <div><span>Total pool-held value (USD)</span><b>{formatUsdPrice(wholePoolLockedUsd)}</b></div>
+            <div><span>Active-bin subtotal (USD)</span><b>{formatUsdPrice(activeBinLockedUsd)}</b></div>
+            <div><span>Value calculation</span><b>Pool WETH balance × ETH/USD + pool READY balance × READY/USD</b></div>
             <button type="button" className="primary-button" onClick={() => { setTab('Swap'); setPoolDetailsOpen(false); }}>Open Swap</button>
             <button type="button" className="secondary-button" onClick={() => setPoolDetailsOpen(false)}>Close details</button>
           </section>}
