@@ -76,23 +76,23 @@ Pool creation now requires the operator to enter an explicit positive initial pr
 
 The Pools screen now exposes a READY-only two-step onboarding path. It first plans and sends an exact allowance to the selected Registry, then separately prepares the official `buildRegisterStandardToken` call. The app requires an explicit wallet confirmation for each transaction, rechecks the active account/network, and verifies the `StandardTokenRegistered` event, the two exact probe transfers, unchanged caller/Registry balances across the receipt block, and the final Standard policy tuple before reporting success. The default probe is 1 raw unit (18-decimal READY); the user can change it. TAMM registration is intentionally not offered while its implementation source remains unverified. No registration has been sent during development.
 
-### Live GIWA Sepolia snapshot (PR validation)
+### Live GIWA Sepolia snapshot (latest read-only CI validation)
 
-A read-only CI run observed block `43101195` on chain `91342`:
+A later read-only CI run observed block `43384872` on chain `91342`:
 
 | Asset | Symbol / decimals | Raw Registry policy tuple | ownerConfigured | isPoolTokenSupported |
 | --- | --- | --- | --- | --- |
 | GIWA WETH | WETH / 18 | `[2,true,true,true]` | true | true |
-| READY | READY / 18 | `[0,false,false,false]` | false | false |
+| READY | READY / 18 | `[1,true,true,true]` | false | true |
 | TAMM | tAMM / 6 | `[0,false,false,false]` | false | false |
 
-All 12 deployment runtime hashes matched the published unified profile, and Factory returned the pinned Registry address. This is a point-in-time observation, not a permanent guarantee.
+All 12 deployment runtime hashes matched the published unified profile, and Factory returned the pinned Registry address. This is a point-in-time observation, not a permanent guarantee. The READY policy is now admitted as a Standard pool token in this snapshot; do not infer from this policy read alone that a particular WETH/READY pool exists, has sufficient liquidity, or will execute a trade.
 
-Explorer inspection found READY's source marked verified (but not fully verified by Blockscout); its published contract is a fixed-supply ERC-20 with no mint/owner/pause/blacklist entrypoints and direct, fee-free balance transfers. This source review is not an independent security audit.
+The same CI run's Blockscout source-metadata request for READY returned HTTP 500, so source verification was **unavailable** in that run. No source-verification or independent security-audit claim is made here.
 
-TAMM is an EIP-1167 clone pointing to `0x4f195deAfC159B5A0342b292c7B6AdDe0Df9A664` (`ALCToken`). Blockscout reports the implementation source as **unverified**. Although the explorer returned source text showing one-time initialization, burn, and direct transfer logic, that text is not matched to deployed bytecode. Keep TAMM disabled until the implementation is independently verified/reviewed.
+TAMM is an EIP-1167 clone pointing to `0x4f195deAfC159B5A0342b292c7B6AdDe0Df9A664` (`ALCToken`). Blockscout reports the implementation source as **unverified**. Keep TAMM disabled until the implementation is independently verified/reviewed.
 
-READY and TAMM both currently return `isPoolTokenSupported=false`. The official partner flow permits a small exact-transfer registration round trip only for an unclassified standard token with no owner override, after asset/control review. READY is the first candidate for that review. No registration approval, token transfer, pool creation, liquidity deposit, or swap was sent during this validation.
+The older block `43101195` snapshot below this section's history is superseded for current policy status. No wallet, signer, approval, registration, pool creation, liquidity deposit, or swap was used in the latest read-only validation.
 
 ## Frontend implementation sequence
 
