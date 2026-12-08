@@ -1276,6 +1276,10 @@ export default function App() {
   const formatUsdPrice = (value: number | null) => value !== null && Number.isFinite(value) && value > 0
     ? new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: value >= 1 ? 2 : 8 }).format(value)
     : '—';
+  // This is the USD value of reserves in the active bin only, not whole-pool TVL.
+  const activeBinLockedUsd = hasVerifiedReadyPool && ethUsdPrice && readyUsdPrice && poolResult
+    ? Number(poolResult.activeBaseReserve) * ethUsdPrice + Number(poolResult.activeQuoteReserve) * readyUsdPrice
+    : null;
   const tokenUsdPrice = (symbol: string) => symbol === 'WETH' ? ethUsdPrice : symbol === 'READY' ? readyUsdPrice : null;
 
 
@@ -1325,7 +1329,7 @@ export default function App() {
 
       {tab === 'Pools' && <section className="pool-page pools-directory">
         <div className="pools-stats-grid">
-          <div className="pools-stat-wide"><span>Total Value Locked</span><strong>—</strong><small>Analytics unavailable</small></div>
+          <div className="pools-stat-wide"><span>Active-bin locked value</span><strong>{formatUsdPrice(activeBinLockedUsd)}</strong><small>{activeBinLockedUsd !== null ? 'USD estimate from on-chain active-bin reserves' : 'Waiting for verified WETH/READY and USD prices'}</small></div>
           <div className="pools-stat"><span>24h Volume</span><strong>—</strong></div>
           <div className="pools-stat"><span>24h Fees</span><strong>—</strong></div>
           <div className="pools-stat"><span>Pools</span><strong>{poolResult ? '1' : '—'}</strong></div>
@@ -1364,6 +1368,8 @@ export default function App() {
             <div><span>WETH reserve in active bin</span><b>{poolResult.activeBaseReserve} {poolResult.baseSymbol}</b></div>
             <div><span>READY reserve in active bin</span><b>{poolResult.activeQuoteReserve} {poolResult.quoteSymbol}</b></div>
             <div><span>Active-bin liquidity shares</span><b>{poolResult.activeBinShares}</b></div>
+            <div><span>Active-bin locked value (USD)</span><b>{formatUsdPrice(activeBinLockedUsd)}</b></div>
+            <div><span>Value calculation</span><b>WETH reserve × ETH/USD + READY reserve × READY/USD</b></div>
             <button type="button" className="primary-button" onClick={() => { setTab('Swap'); setPoolDetailsOpen(false); }}>Open Swap</button>
             <button type="button" className="secondary-button" onClick={() => setPoolDetailsOpen(false)}>Close details</button>
           </section>}
