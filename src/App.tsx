@@ -84,8 +84,31 @@ type SwapReview = {
   inputRaw: string;
   outputRaw: string;
   minimumRaw: string;
+  slippageBps: number;
   approvals: { token: string; spender: string; amount: string }[];
 };
+
+function describeViemError(error: unknown): string {
+  const parts: string[] = [];
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current && !seen.has(current); depth += 1) {
+    seen.add(current);
+    if (typeof current === 'string') {
+      parts.push(current);
+      break;
+    }
+    if (typeof current !== 'object') break;
+    const item = current as Record<string, unknown>;
+    for (const key of ['shortMessage', 'details', 'reason', 'message', 'data']) {
+      const value = item[key];
+      if (typeof value === 'string' && value && !parts.includes(value)) parts.push(value);
+    }
+    current = item.cause;
+  }
+  const detail = parts.join(' | ').slice(0, 1200);
+  return detail || 'Unknown wallet or contract error. Check the transaction simulation and RPC response.';
+}
 
 function shortAddress(value: string) { return `${value.slice(0, 6)}…${value.slice(-4)}`; }
 
@@ -410,12 +433,26 @@ export default function App() {
           deadline: BigInt(Math.floor(Date.now() / 1000) + 600),
         });
         if (cancelled) return;
+        const quotedOutput = formatUnits(plan.quote.amountOut, outputDecimals);
+        const spotPrice = baseForQuote
+          ? poolResult.spotPriceQuotePerBase
+          : poolResult.spotPriceBasePerQuote;
+        const spotExpectedOutput = Number(formatUnits(amountIn, inputDecimals)) * spotPrice;
+        const quotedOutputNumber = Number(quotedOutput);
+        const spotDeviationPercent = Number.isFinite(spotExpectedOutput) && spotExpectedOutput > 0
+          ? ((spotExpectedOutput - quotedOutputNumber) / spotExpectedOutput) * 100
+          : null;
+        const deviationLabel = spotDeviationPercent === null
+          ? 'spot comparison unavailable'
+          : `vs spot: ${spotDeviationPercent >= 0 ? '+' : ''}${spotDeviationPercent.toFixed(2)}%`;
         if (plan.quote.amountInLeft > 0n) {
           setSwapQuotePreview('');
-          setSwapQuotePreviewStatus('Insufficient pool liquidity for the full amount.');
+          setSwapQuotePreviewStatus(
+            `Insufficient liquidity for full fill · unfilled: ${formatUnits(plan.quote.amountInLeft, inputDecimals)} ${baseForQuote ? poolResult.baseSymbol : poolResult.quoteSymbol}`,
+          );
         } else {
-          setSwapQuotePreview(formatUnits(plan.quote.amountOut, outputDecimals));
-          setSwapQuotePreviewStatus(`Estimated receive: ${outputSymbol}`);
+          setSwapQuotePreview(quotedOutput);
+          setSwapQuotePreviewStatus(`Est. receive: ${outputSymbol} · ${deviationLabel}`);
         }
       } catch (error) {
         if (!cancelled) {
@@ -1090,6 +1127,10 @@ export default function App() {
         || livePoolState.quoteToken.toLowerCase() !== poolResult.quoteToken.toLowerCase()) {
         throw new Error('The pool token pair changed or the pool address does not match the inspection result. Inspect the pool again.');
       }
+      // Check the live Ammora Registry policy before generating a quote. A pool
+      // may still be readable and quoteable while one of its assets is not
+      // admitted for trading; never present such a quote as executable.
+      await requireAmmoraTokenPolicy(livePoolState.baseToken, livePoolState.quoteToken);
       const baseForQuote = quoteDirection === 'base-to-quote';
       const inputDecimals = baseForQuote ? poolResult.baseDecimals : poolResult.quoteDecimals;
       const outputDecimals = baseForQuote ? poolResult.quoteDecimals : poolResult.baseDecimals;
@@ -1102,9 +1143,9 @@ export default function App() {
         address: inputTokenAddress, abi: erc20Abi, functionName: 'balanceOf', args: [getAddress(account)],
       });
       if (inputBalance < includedAmountIn) throw new Error(`Insufficient ${inputSymbol} balance for the entered amount.`);
-      const slippageBps = Math.round(Number(slippage) * 100);
+      let slippageBps = Math.round(Number(slippage) * 100);
       if (!Number.isInteger(slippageBps) || slippageBps < 0 || slippageBps >= 10000) throw new Error('Invalid slippage value.');
-      const plan = await sdk.planSwapExactInput({
+      let plan = await sdk.planSwapExactInput({
         includedAmountIn,
         baseForQuote,
         allowPartialFill: false,
@@ -1113,6 +1154,33 @@ export default function App() {
         deadline: BigInt(Math.floor(Date.now() / 1000) + 600),
       });
       if (plan.quote.amountInLeft > 0n) throw new Error('Pool liquidity is insufficient to fill the entire amount. The full swap was cancelled.');
+
+      // For exactly 1 WETH -> READY, calculate the tolerance needed to set
+      // minimum received to 14,500 READY. This is a floor, not a guaranteed
+      // execution amount; actual output remains determined by the live pool.
+      const isOneWethToReady = baseForQuote
+        && inputTokenAddress.toLowerCase() === GIWA_WETH_ADDRESS.toLowerCase()
+        && outputTokenAddress.toLowerCase() === READY_TOKEN_ADDRESS.toLowerCase()
+        && includedAmountIn === parseUnits('1', inputDecimals);
+      if (isOneWethToReady) {
+        const targetMinimum = parseUnits('14500', outputDecimals);
+        if (plan.quote.amountOut < targetMinimum) {
+          throw new Error('Current quote is below 14,500 READY. Swap cancelled; the requested minimum cannot be guaranteed at this price.');
+        }
+        const difference = plan.quote.amountOut - targetMinimum;
+        slippageBps = Number((difference * 10000n) / plan.quote.amountOut);
+        if (slippageBps >= 10000) throw new Error('Calculated minimum-output tolerance is invalid.');
+        plan = await sdk.planSwapExactInput({
+          includedAmountIn,
+          baseForQuote,
+          allowPartialFill: false,
+          slippageBps,
+          recipient: getAddress(account),
+          deadline: BigInt(Math.floor(Date.now() / 1000) + 600),
+        });
+        if (plan.quote.amountInLeft > 0n) throw new Error('Pool liquidity is insufficient to fill the entire amount. The full swap was cancelled.');
+        setSlippage((slippageBps / 100).toFixed(2));
+      }
       const minimumOut = minOutFromSlippage(plan.quote.amountOut, BigInt(slippageBps));
       const review: SwapReview = {
         pool,
@@ -1124,6 +1192,7 @@ export default function App() {
         inputRaw: includedAmountIn.toString(),
         outputRaw: plan.quote.amountOut.toString(),
         minimumRaw: minimumOut.toString(),
+        slippageBps,
         approvals: plan.approvalRequirements.map((item) => ({
           token: item.token,
           spender: item.spender,
@@ -1133,7 +1202,7 @@ export default function App() {
       setSwapReview(review);
       await executeSwap(review);
     } catch (error) {
-      setQuoteError(error instanceof Error ? error.message : 'Unable to prepare the swap.');
+      setQuoteError(error instanceof Error ? error.message : describeViemError(error));
     } finally {
       setSwapActionLoading(false);
     }
@@ -1171,7 +1240,7 @@ export default function App() {
         throw new Error('The pool token pair does not match the review. Swap cancelled; inspect the pool again and prepare a new quote.');
       }
       const baseForQuote = quoteDirection === 'base-to-quote';
-      const slippageBps = Math.round(Number(slippage) * 100);
+      const slippageBps = activeReview.slippageBps;
       const plan = await sdk.planSwapExactInput({
         includedAmountIn: BigInt(activeReview.inputRaw),
         baseForQuote,
@@ -1223,11 +1292,15 @@ export default function App() {
         || accountsBeforeSwap[0]?.toLowerCase() !== account.toLowerCase()) {
         throw new Error('The wallet changed after approval. Swap cancelled; check the network and account before preparing again.');
       }
-      await giwaPublicClient.call({
-        account: walletAccount,
-        to: plan.transaction.to,
-        data: plan.transaction.data,
-      });
+      try {
+        await giwaPublicClient.call({
+          account: walletAccount,
+          to: plan.transaction.to,
+          data: plan.transaction.data,
+        });
+      } catch (simulationError) {
+        throw new Error(`Ammora swap preflight simulation reverted. No swap transaction was sent. ${describeViemError(simulationError)}`);
+      }
       const hash = await wallet.sendTransaction({
         account: walletAccount,
         chain: giwaPublicClient.chain,
@@ -1245,7 +1318,7 @@ export default function App() {
       setSwapReview(null);
       await refreshWallet();
     } catch (error) {
-      setQuoteError(error instanceof Error ? error.message : 'Swap failed or was cancelled in the wallet.');
+      setQuoteError(error instanceof Error ? error.message : describeViemError(error));
     } finally {
       setSwapActionLoading(false);
     }

@@ -36,6 +36,7 @@ const client = createPublicClient({
 
 const factoryAbi = parseAbi([
   'function tokenPolicyRegistry() view returns (address)',
+  'function isPool(address pool) view returns (bool)',
 ]);
 const registryAbi = parseAbi([
   'function policy(address token) view returns (uint8 policyType, bool poolAllowed, bool transferAllowed, bool exactTransfer)',
@@ -75,6 +76,21 @@ async function main() {
   if (boundRegistry.toLowerCase() !== registry.toLowerCase()) {
     throw new Error(`Factory/Registry binding mismatch: factory returned ${boundRegistry}`);
   }
+
+  // The failed swap's transaction destination was supplied in the incident
+  // report. Confirm whether it is actually a canonical ALMM pool before
+  // attributing the revert to pool liquidity or token policy.
+  const reportedSwapTarget = getAddress('0xaadD9A88b96c889d2D44743578CbC268317dBd0a');
+  const [reportedTargetCode, reportedTargetIsPool] = await Promise.all([
+    client.getBytecode({ address: reportedSwapTarget, blockNumber }),
+    client.readContract({
+      address: factory,
+      abi: factoryAbi,
+      functionName: 'isPool',
+      args: [reportedSwapTarget],
+      blockNumber,
+    }),
+  ]);
 
   const tokens = [
     { symbol: 'WETH', address: '0x4200000000000000000000000000000000000006' },
@@ -123,6 +139,12 @@ async function main() {
     },
     factoryRegistryBinding: 'MATCH',
     policyAbiSource: 'Ammora examples/extensions/almm-unified/policy.ts',
+    reportedSwapTarget: {
+      address: reportedSwapTarget,
+      hasRuntimeCode: Boolean(reportedTargetCode && reportedTargetCode !== '0x'),
+      registeredALMMPool: reportedTargetIsPool,
+      status: reportedTargetIsPool ? 'CANONICAL_ALMM_POOL' : 'NOT_A_CANONICAL_ALMM_POOL',
+    },
     runtimeChecks,
     tokens: tokenResults,
     safety: 'No wallet, signer, approval, registration, pool creation, or transaction was used.',
