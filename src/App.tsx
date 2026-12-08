@@ -1357,13 +1357,7 @@ export default function App() {
               <img src={poolResult.baseSymbol === 'WETH' ? '/logos/weth.svg' : `/logos/${poolResult.baseSymbol.toLowerCase()}.svg`} alt="" />
               <img src={poolResult.quoteSymbol === 'READY' ? '/logos/ready.svg' : `/logos/${poolResult.quoteSymbol.toLowerCase()}.svg`} alt="" />
             </div>
-            <div className="pool-pair-info">
-              <div className="pool-pair-title">{poolResult.baseSymbol}/{poolResult.quoteSymbol}<span className="pool-count-pill">Verified · {poolResult.binStep} bps</span></div>
-              <div className="pool-pair-subtitle">Price: 1 {poolResult.baseSymbol} = {formatPoolSpotPrice(poolResult.spotPriceQuotePerBase)} {poolResult.quoteSymbol}</div>
-              <div className="pool-pair-subtitle">Active bin {poolResult.activeBin} · Fee {poolResult.fee} · Pool {shortAddress(poolAddress)}</div>
-              <div className="pool-pair-subtitle">Active-bin reserves: {poolResult.activeBaseReserve} {poolResult.baseSymbol} / {poolResult.activeQuoteReserve} {poolResult.quoteSymbol}</div>
-              <div className="pool-pair-subtitle">Active-bin shares: {poolResult.activeBinShares}</div>
-            </div>
+            
             <div className="pool-apr"><strong>—</strong><span>APR</span></div>
           </button>
           {poolDetailsOpen && <section className="market-result pool-detail-panel" aria-label="Pool details">
