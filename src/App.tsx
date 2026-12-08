@@ -116,6 +116,7 @@ export default function App() {
   const [chainId, setChainId] = useState<number | null>(null);
   const [nativeBalance, setNativeBalance] = useState('—');
   const [exploreBalances, setExploreBalances] = useState<Record<string, string>>({});
+  const [ethUsdPrice, setEthUsdPrice] = useState<number | null>(null);
   const [inputTokenBalance, setInputTokenBalance] = useState('—');
   const [outputTokenBalance, setOutputTokenBalance] = useState('—');
   const [swapQuotePreview, setSwapQuotePreview] = useState('');
@@ -208,6 +209,32 @@ export default function App() {
   }, [account]);
   
   useEffect(() => { try { window.localStorage.setItem('ready-swap-theme', theme); } catch { /* Keep the selected theme for this session. */ } }, [theme]);
+
+  // USD reference: ETH mid price from Hyperliquid public market data.
+  // READY USD is derived from the verified WETH/READY ALMM pool spot price.
+  useEffect(() => {
+    let cancelled = false;
+    async function refreshEthUsdPrice() {
+      try {
+        const response = await fetch('https://api.hyperliquid.xyz/info', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type: 'allMids' }),
+        });
+        if (!response.ok) throw new Error('ETH price source returned HTTP ' + response.status);
+        const mids = await response.json() as Record<string, string>;
+        const price = Number(mids.ETH);
+        if (!Number.isFinite(price) || price <= 0) throw new Error('ETH/USD mid price is unavailable.');
+        if (!cancelled) setEthUsdPrice(price);
+      } catch {
+        // Keep the last valid quote visible during a temporary source outage.
+      }
+    }
+    void refreshEthUsdPrice();
+    const interval = window.setInterval(() => void refreshEthUsdPrice(), 30000);
+    return () => { cancelled = true; window.clearInterval(interval); };
+  }, []);
+
 
   const isTestnet = chainId === GIWA_TESTNET_CHAIN_ID;
   const readyProbeAmountValue = /^[1-9]\d*$/.test(readyProbeAmountRaw.trim()) ? BigInt(readyProbeAmountRaw.trim()) : 0n;
@@ -1238,6 +1265,20 @@ export default function App() {
   const swapInputSymbol = poolResult ? (quoteDirection === 'base-to-quote' ? poolResult.baseSymbol : poolResult.quoteSymbol) : (quoteDirection === 'base-to-quote' ? 'WETH' : 'READY');
   const swapOutputSymbol = poolResult ? (quoteDirection === 'base-to-quote' ? poolResult.quoteSymbol : poolResult.baseSymbol) : (quoteDirection === 'base-to-quote' ? 'READY' : 'WETH');
 
+  const hasVerifiedReadyPool = Boolean(poolResult
+    && poolResult.baseToken.toLowerCase() === GIWA_WETH_ADDRESS.toLowerCase()
+    && poolResult.quoteToken.toLowerCase() === READY_TOKEN_ADDRESS.toLowerCase()
+    && Number.isFinite(poolResult.spotPriceQuotePerBase)
+    && poolResult.spotPriceQuotePerBase > 0);
+  const readyUsdPrice = hasVerifiedReadyPool && ethUsdPrice
+    ? ethUsdPrice / poolResult!.spotPriceQuotePerBase
+    : null;
+  const formatUsdPrice = (value: number | null) => value !== null && Number.isFinite(value) && value > 0
+    ? new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: value >= 1 ? 2 : 8 }).format(value)
+    : '—';
+  const tokenUsdPrice = (symbol: string) => symbol === 'WETH' ? ethUsdPrice : symbol === 'READY' ? readyUsdPrice : null;
+
+
 
   return <div className={`app-shell theme-${theme} tab-${tab.toLowerCase()}`}>
     <header className="topbar">
@@ -1249,7 +1290,7 @@ export default function App() {
       <div className="page-heading"><div><h1>{pageTitle}<span className="heading-period">.</span></h1><p>Trade, provide liquidity, and explore tokens on GIWA.</p></div></div>
       {notice && tab !== 'Swap' && <div className="notice" role="status"><CircleHelp size={16}/><span>{notice}</span><button onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={15}/></button></div>}
 
-      {tab === 'Explore' && <section className="explore-page"><div className="explore-toolbar"><div className="explore-network"><Globe2 size={16}/> GIWA Sepolia</div><label className="explore-search"><Search size={18}/><input value={exploreSearch} onChange={e => setExploreSearch(e.target.value)} placeholder="Search tokens" aria-label="Search tokens"/>{exploreSearch && <button type="button" className="search-clear" onClick={() => setExploreSearch('')} aria-label="Clear token search"><X size={15}/></button>}</label></div><div className="explore-summary"><span>{filteredExploreTokens.length} of {TOKEN_REGISTRY.length} tokens</span><span>Registry data only · no estimated prices</span></div>{filteredExploreTokens.length ? <div className="token-list">{filteredExploreTokens.map(token => <article className="token-row" key={token.symbol}><img className="token-avatar" src={token.symbol === 'USDCR' ? '/logos/usdcr-v2.svg' : `/logos/${token.symbol.toLowerCase()}.svg`} alt={`${token.symbol} logo`} loading="lazy"/><div className="token-meta"><b>{token.name}</b><span>{token.symbol}</span><small>{token.address ? shortAddress(token.address) : 'Address not configured'}</small></div><div className="token-state"><b className="good">Balance</b><span>{!account ? 'Connect wallet' : chainId !== GIWA_TESTNET_CHAIN_ID ? 'Switch to GIWA Sepolia' : `${exploreBalances[token.symbol] ?? 'Loading…'} ${token.symbol}`}</span></div></article>)}</div> : <div className="explore-empty"><Search size={22}/><b>No matching tokens</b><span>Try another token name, symbol, or contract address.</span><button className="secondary-button" onClick={() => setExploreSearch('')}>Clear search</button></div>}</section>}
+      {tab === 'Explore' && <section className="explore-page"><div className="explore-toolbar"><div className="explore-network"><Globe2 size={16}/> GIWA Sepolia</div><label className="explore-search"><Search size={18}/><input value={exploreSearch} onChange={e => setExploreSearch(e.target.value)} placeholder="Search tokens" aria-label="Search tokens"/>{exploreSearch && <button type="button" className="search-clear" onClick={() => setExploreSearch('')} aria-label="Clear token search"><X size={15}/></button>}</label></div><div className="explore-summary"><span>{filteredExploreTokens.length} of {TOKEN_REGISTRY.length} tokens</span><span>USD: Hyperliquid ETH mid · READY from verified WETH/READY pool</span></div>{filteredExploreTokens.length ? <div className="token-list">{filteredExploreTokens.map(token => <article className="token-row" key={token.symbol}><img className="token-avatar" src={token.symbol === 'USDCR' ? '/logos/usdcr-v2.svg' : `/logos/${token.symbol.toLowerCase()}.svg`} alt={`${token.symbol} logo`} loading="lazy"/><div className="token-meta"><b>{token.name}</b><span>{token.symbol}</span><small>{token.address ? shortAddress(token.address) : 'Address not configured'}</small></div><div className="token-state"><b className="price-label">Price USD</b><strong>{formatUsdPrice(tokenUsdPrice(token.symbol))}</strong><span>Balance {!account ? '—' : chainId !== GIWA_TESTNET_CHAIN_ID ? 'Switch network' : `${exploreBalances[token.symbol] ?? 'Loading…'} ${token.symbol}`}</span></div></article>)}</div> : <div className="explore-empty"><Search size={22}/><b>No matching tokens</b><span>Try another token name, symbol, or contract address.</span><button className="secondary-button" onClick={() => setExploreSearch('')}>Clear search</button></div>}</section>}
 
       {tab === 'Swap' && <section className="swap-layout swap-only">
         <div className="swap-card">
@@ -1259,7 +1300,7 @@ export default function App() {
           <div className="switch-wrap"><button type="button" className="switch-button" onClick={switchSwapDirection} aria-label="Switch tokens" title="Switch WETH and READY" aria-pressed={quoteDirection === 'quote-to-base'}><ArrowDownUp size={18}/></button></div>
           <div className="amount-panel"><div className="amount-label"><span>You receive</span><span>Balance {outputTokenBalance}</span></div><div className="amount-row"><input value={swapReview?.output ?? (swapQuotePreview ? swapQuotePreview : '')} readOnly placeholder="0.0" aria-label="Estimated receive amount"/><button className="token-select muted" onClick={() => setNotice('The token pair is determined by the ALMM pool inspected in the Pools tab.')}><img className="swap-token-logo" src={swapOutputSymbol === 'USDCR' ? '/logos/usdcr-v2.svg' : `/logos/${swapOutputSymbol.toLowerCase()}.svg`} alt="" aria-hidden="true"/>{swapOutputSymbol}<ChevronDown size={16}/></button></div><div className="amount-foot"><span>Estimated amount</span><span>{swapReview ? 'Review prepared' : swapQuotePreviewStatus || 'Enter amount for estimate'}</span></div></div>
           
-          <div className="trade-details"><div><span>Price</span><b>—</b></div><div><span>Slippage tolerance</span><b>{slippage}%</b></div><div><span>Network fee</span><b>—</b></div><div><span>Route</span><b>{poolResult ? 'ALMM · Exact-input' : 'No verified route'}</b></div></div>
+          <div className="trade-details"><div><span>Pool price</span><b>{hasVerifiedReadyPool ? '1 WETH = ' + formatPoolSpotPrice(poolResult!.spotPriceQuotePerBase) + ' READY' : '—'}</b></div><div><span>USD reference</span><b>{ethUsdPrice ? '1 WETH ≈ ' + formatUsdPrice(ethUsdPrice) + ' · 1 READY ≈ ' + formatUsdPrice(readyUsdPrice) : 'ETH/USD unavailable'}</b></div><div><span>Slippage tolerance</span><b>{slippage}%</b></div><div><span>Network fee</span><b>—</b></div><div><span>Route</span><b>{poolResult ? 'ALMM · Exact-input' : 'No verified route'}</b></div></div>
           <button className="primary-button" onClick={prepareSwap} disabled={swapActionLoading || !account || !isTestnet || !poolResult}>{swapActionLoading ? 'Preparing…' : 'READY SWAP'}</button>
           {quoteError && <p className="pool-error" role="alert">{quoteError}</p>}
           {swapReview && <div className="market-result">
