@@ -84,6 +84,7 @@ type SwapReview = {
   inputRaw: string;
   outputRaw: string;
   minimumRaw: string;
+  slippageBps: number;
   approvals: { token: string; spender: string; amount: string }[];
 };
 
@@ -1142,9 +1143,9 @@ export default function App() {
         address: inputTokenAddress, abi: erc20Abi, functionName: 'balanceOf', args: [getAddress(account)],
       });
       if (inputBalance < includedAmountIn) throw new Error(`Insufficient ${inputSymbol} balance for the entered amount.`);
-      const slippageBps = Math.round(Number(slippage) * 100);
+      let slippageBps = Math.round(Number(slippage) * 100);
       if (!Number.isInteger(slippageBps) || slippageBps < 0 || slippageBps >= 10000) throw new Error('Invalid slippage value.');
-      const plan = await sdk.planSwapExactInput({
+      let plan = await sdk.planSwapExactInput({
         includedAmountIn,
         baseForQuote,
         allowPartialFill: false,
@@ -1153,6 +1154,33 @@ export default function App() {
         deadline: BigInt(Math.floor(Date.now() / 1000) + 600),
       });
       if (plan.quote.amountInLeft > 0n) throw new Error('Pool liquidity is insufficient to fill the entire amount. The full swap was cancelled.');
+
+      // For exactly 1 WETH -> READY, calculate the tolerance needed to set
+      // minimum received to 14,500 READY. This is a floor, not a guaranteed
+      // execution amount; actual output remains determined by the live pool.
+      const isOneWethToReady = baseForQuote
+        && inputTokenAddress.toLowerCase() === GIWA_WETH_ADDRESS.toLowerCase()
+        && outputTokenAddress.toLowerCase() === READY_TOKEN_ADDRESS.toLowerCase()
+        && includedAmountIn === parseUnits('1', inputDecimals);
+      if (isOneWethToReady) {
+        const targetMinimum = parseUnits('14500', outputDecimals);
+        if (plan.quote.amountOut < targetMinimum) {
+          throw new Error('Current quote is below 14,500 READY. Swap cancelled; the requested minimum cannot be guaranteed at this price.');
+        }
+        const difference = plan.quote.amountOut - targetMinimum;
+        slippageBps = Number((difference * 10000n + plan.quote.amountOut - 1n) / plan.quote.amountOut);
+        if (slippageBps >= 10000) throw new Error('Calculated minimum-output tolerance is invalid.');
+        plan = await sdk.planSwapExactInput({
+          includedAmountIn,
+          baseForQuote,
+          allowPartialFill: false,
+          slippageBps,
+          recipient: getAddress(account),
+          deadline: BigInt(Math.floor(Date.now() / 1000) + 600),
+        });
+        if (plan.quote.amountInLeft > 0n) throw new Error('Pool liquidity is insufficient to fill the entire amount. The full swap was cancelled.');
+        setSlippage((slippageBps / 100).toFixed(2));
+      }
       const minimumOut = minOutFromSlippage(plan.quote.amountOut, BigInt(slippageBps));
       const review: SwapReview = {
         pool,
@@ -1164,6 +1192,7 @@ export default function App() {
         inputRaw: includedAmountIn.toString(),
         outputRaw: plan.quote.amountOut.toString(),
         minimumRaw: minimumOut.toString(),
+        slippageBps,
         approvals: plan.approvalRequirements.map((item) => ({
           token: item.token,
           spender: item.spender,
@@ -1211,7 +1240,7 @@ export default function App() {
         throw new Error('The pool token pair does not match the review. Swap cancelled; inspect the pool again and prepare a new quote.');
       }
       const baseForQuote = quoteDirection === 'base-to-quote';
-      const slippageBps = Math.round(Number(slippage) * 100);
+      const slippageBps = activeReview.slippageBps;
       const plan = await sdk.planSwapExactInput({
         includedAmountIn: BigInt(activeReview.inputRaw),
         baseForQuote,
