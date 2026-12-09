@@ -205,6 +205,7 @@ async function main() {
       ownerPolicyConfigured: ownerConfigured,
       isPoolTokenSupported: poolSupported,
     },
+    factoryAbiFunctions: almmFactoryAbi.filter((item) => item.type === 'function').map((item) => item.name),
     poolDiscovery: {
       pair: [tamm, weth],
       candidateBinStepsBps: binStepCandidates,
