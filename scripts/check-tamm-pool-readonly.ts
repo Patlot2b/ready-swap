@@ -8,6 +8,7 @@
  * is not proof that no pool exists at an unlisted bin step.
  */
 import profile from '../config/ammora/giwa-almm-unified-v1.json';
+import { ammoraClientOptions } from '../src/ammoraDeployment';
 import {
   ALMMClient,
   ALMMFactoryClient,
