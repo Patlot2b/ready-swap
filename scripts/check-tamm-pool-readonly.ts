@@ -95,7 +95,8 @@ async function main() {
   }
 
   const factoryHash = keccak256(factoryCode);
-  const expectedFactoryHash = Object.entries(profile.runtimeCodeHashes).find(([address]) => address.toLowerCase() === profile.factory.toLowerCase())?.[1];\n  if (!expectedFactoryHash) throw new Error('Factory runtime hash is missing from the pinned profile');
+  const expectedFactoryHash = Object.entries(profile.runtimeCodeHashes).find(([address]) => address.toLowerCase() === profile.factory.toLowerCase())?.[1];
+  if (!expectedFactoryHash) throw new Error('Factory runtime hash is missing from the pinned profile');
   if (factoryHash.toLowerCase() !== expectedFactoryHash.toLowerCase()) {
     throw new Error(`Factory runtime hash mismatch: ${factoryHash}`);
   }
