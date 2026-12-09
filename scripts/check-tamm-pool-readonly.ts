@@ -32,7 +32,7 @@ const factoryAddress = getAddress(profile.factory);
 const registryAddress = getAddress(profile.registry);
 const managerAddress = getAddress(profile.manager);
 const lensAddress = getAddress(profile.lens);
-const binStepCandidates = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500, 1000];
+const binStepCandidates = Array.from({ length: 400 }, (_, index) => index + 1);
 
 const chain = defineChain({
   id: giwaSepoliaAutoRouteDeployment.chain.id,
@@ -209,7 +209,7 @@ async function main() {
       pair: [tamm, weth],
       candidateBinStepsBps: binStepCandidates,
       results: pools,
-      caveat: 'Only listed bin-step candidates were checked; a negative result is not exhaustive.',
+      caveat: 'Every integer bin step from 1 through 400 was checked using the factory preflight; this does not cover unsupported future factory ranges.',
     },
     safety: 'No signer, wallet, approval, registration, pool creation, liquidity action, or transaction was used.',
   }, null, 2));
