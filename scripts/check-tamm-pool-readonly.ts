@@ -4,8 +4,8 @@
  * Run: npx tsx scripts/check-tamm-pool-readonly.ts
  * This script never signs, approves, registers, creates a pool, or broadcasts.
  *
- * Pool discovery probes the listed bin-step candidates only. A negative result
- * is not proof that no pool exists at an unlisted bin step.
+ * Pool discovery reads the factory's poolKey -> poolForKey mapping in batches.
+ * A negative result is limited to the explicitly scanned bin-step range.
  */
 import profile from '../config/ammora/giwa-almm-unified-v1.json';
 import { ammoraClientOptions } from '../src/ammoraDeployment';
@@ -130,18 +130,50 @@ async function main() {
     implementationAddress ? explorerSource(implementationAddress) : Promise.resolve(null),
   ]);
 
-  const factory = new ALMMFactoryClient(client, factoryAddress, ammoraClientOptions);
   const pools: Array<Record<string, unknown>> = [];
-  for (const binStepBps of binStepCandidates) {
+  const lookupAbi = almmFactoryAbi;
+  const batchSize = 25;
+  for (let offset = 0; offset < binStepCandidates.length; offset += batchSize) {
+    const batch = binStepCandidates.slice(offset, offset + batchSize);
     try {
-      const preflight = await factory.getPoolCreationPreflight({
-        baseToken: tamm,
-        quoteToken: weth,
-        binStepBps,
-        activeId: 0,
+      const keys = await client.multicall({
+        allowFailure: true,
+        blockNumber,
+        contracts: batch.map((binStepBps) => ({
+          address: factoryAddress,
+          abi: lookupAbi,
+          functionName: 'poolKey' as const,
+          args: [tamm, weth, binStepBps] as const,
+        })),
       });
-      const candidate = getAddress(preflight.existingPool);
-      if (candidate !== zeroAddress) {
+      const validKeys = keys.flatMap((result, index) =>
+        result.status === 'success'
+          ? [{ binStepBps: batch[index], key: result.result }]
+          : [{ binStepBps: batch[index], error: result.error }],
+      );
+      const poolLookups = await client.multicall({
+        allowFailure: true,
+        blockNumber,
+        contracts: validKeys.map((item) => ({
+          address: factoryAddress,
+          abi: lookupAbi,
+          functionName: 'poolForKey' as const,
+          args: [item.key] as const,
+        })),
+      });
+      for (let index = 0; index < validKeys.length; index += 1) {
+        const item = validKeys[index];
+        const lookup = poolLookups[index];
+        if ('error' in item) {
+          pools.push({ binStepBps: item.binStepBps, status: 'KEY_READ_ERROR', error: String(item.error) });
+          continue;
+        }
+        if (lookup.status !== 'success') {
+          pools.push({ binStepBps: item.binStepBps, status: 'POOL_LOOKUP_ERROR', error: String(lookup.error) });
+          continue;
+        }
+        const candidate = getAddress(lookup.result);
+        if (candidate === zeroAddress) continue;
         const canonical = await client.readContract({
           address: factoryAddress,
           abi: almmFactoryAbi,
@@ -150,13 +182,13 @@ async function main() {
           blockNumber,
         });
         if (!canonical) {
-          pools.push({ binStepBps, address: candidate, status: 'FACTORY_MEMBERSHIP_FAILED' });
+          pools.push({ binStepBps: item.binStepBps, address: candidate, status: 'FACTORY_MEMBERSHIP_FAILED' });
           continue;
         }
         const sdk = new ALMMClient(client, candidate, managerAddress, lensAddress, ammoraClientOptions);
         const state = await sdk.getPoolState();
         pools.push({
-          binStepBps,
+          binStepBps: item.binStepBps,
           address: candidate,
           status: 'FACTORY_VERIFIED',
           pairMatches: state.baseToken.toLowerCase() === tamm.toLowerCase()
@@ -170,8 +202,8 @@ async function main() {
       }
     } catch (error) {
       pools.push({
-        binStepBps,
-        status: 'READ_ERROR',
+        binStepRange: [batch[0], batch[batch.length - 1]],
+        status: 'BATCH_READ_ERROR',
         error: error instanceof Error ? error.message : String(error),
       });
     }
@@ -210,7 +242,7 @@ async function main() {
       pair: [tamm, weth],
       candidateBinStepsBps: binStepCandidates,
       results: pools,
-      caveat: 'Every integer bin step from 1 through 400 was checked using the factory preflight; this does not cover unsupported future factory ranges.',
+      caveat: 'Factory poolKey/poolForKey mappings were read for integer bin steps 1 through 400 in batches; this does not cover unsupported future factory ranges.',
     },
     safety: 'No signer, wallet, approval, registration, pool creation, liquidity action, or transaction was used.',
   }, null, 2));
