@@ -11,7 +11,6 @@ import profile from '../config/ammora/giwa-almm-unified-v1.json';
 import { ammoraClientOptions } from '../src/ammoraDeployment';
 import {
   ALMMClient,
-  ALMMFactoryClient,
   almmFactoryAbi,
   giwaSepoliaAutoRouteDeployment,
 } from '@ammora-protocol/sdk';
