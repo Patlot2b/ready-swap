@@ -40,3 +40,6 @@ jobs:
       - name: Inspect READY, TAMM, and implementation source metadata (read-only)
         timeout-minutes: 2
         run: node scripts/inspect-token-source.mjs
+      - name: Inspect TAMM policy and existing ALMM pools (read-only)
+        timeout-minutes: 5
+        run: npx --yes tsx scripts/check-tamm-pool-readonly.ts
