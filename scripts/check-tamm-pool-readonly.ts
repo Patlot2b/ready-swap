@@ -95,7 +95,7 @@ async function main() {
   }
 
   const factoryHash = keccak256(factoryCode);
-  const expectedFactoryHash = profile.runtimeCodeHashes[profile.factory.toLowerCase()];
+  const expectedFactoryHash = Object.entries(profile.runtimeCodeHashes).find(([address]) => address.toLowerCase() === profile.factory.toLowerCase())?.[1];\n  if (!expectedFactoryHash) throw new Error('Factory runtime hash is missing from the pinned profile');
   if (factoryHash.toLowerCase() !== expectedFactoryHash.toLowerCase()) {
     throw new Error(`Factory runtime hash mismatch: ${factoryHash}`);
   }
@@ -128,7 +128,7 @@ async function main() {
     implementationAddress ? explorerSource(implementationAddress) : Promise.resolve(null),
   ]);
 
-  const factory = new ALMMFactoryClient(client, factoryAddress);
+  const factory = new ALMMFactoryClient(client, factoryAddress, ammoraClientOptions);
   const pools: Array<Record<string, unknown>> = [];
   for (const binStepBps of binStepCandidates) {
     try {
@@ -151,7 +151,7 @@ async function main() {
           pools.push({ binStepBps, address: candidate, status: 'FACTORY_MEMBERSHIP_FAILED' });
           continue;
         }
-        const sdk = new ALMMClient(client, candidate, managerAddress, lensAddress);
+        const sdk = new ALMMClient(client, candidate, managerAddress, lensAddress, ammoraClientOptions);
         const state = await sdk.getPoolState();
         pools.push({
           binStepBps,
