@@ -32,6 +32,7 @@ const registryAddress = getAddress(profile.registry);
 const managerAddress = getAddress(profile.manager);
 const lensAddress = getAddress(profile.lens);
 const binStepCandidates = Array.from({ length: 400 }, (_, index) => index + 1);
+const [poolTokenA, poolTokenB] = BigInt(tamm) < BigInt(weth) ? [tamm, weth] : [weth, tamm];
 
 const chain = defineChain({
   id: giwaSepoliaAutoRouteDeployment.chain.id,
@@ -142,7 +143,7 @@ async function main() {
           address: factoryAddress,
           abi: lookupAbi,
           functionName: 'poolKey' as const,
-          args: [tamm, weth, binStepBps] as const,
+          args: [poolTokenA, poolTokenB, binStepBps] as const,
         })),
       });
       const validKeys = keys.flatMap((result, index) =>
@@ -240,6 +241,9 @@ async function main() {
     poolDiscovery: {
       pair: [tamm, weth],
       candidateBinStepsBps: binStepCandidates,
+      canonicalTokenOrder: [poolTokenA, poolTokenB],
+      scanComplete: pools.every((item) => !String(item.status).includes('ERROR')),
+      readErrorCount: pools.filter((item) => String(item.status).includes('ERROR')).length,
       results: pools,
       caveat: 'Factory poolKey/poolForKey mappings were read for integer bin steps 1 through 400 in batches; this does not cover unsupported future factory ranges.',
     },
