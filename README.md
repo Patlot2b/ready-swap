@@ -7,7 +7,7 @@ A standalone decentralized exchange interface for **GIWA Sepolia Testnet**, usin
 ## Current implementation
 
 - Dark, responsive DEX interface with Swap, Pools, Markets and Portfolio sections.
-- EIP-1193 wallet connection (injected EVM wallets).
+- Wallet picker modal with EIP-6963 wallet discovery, legacy injected wallets (MetaMask, OKX, Rabby, …), and WalletConnect v2 QR connections; last wallet choice is restored silently, and connecting switches/adds GIWA Sepolia automatically.
 - Read-only native ETH balance display on GIWA Testnet.
 - ALMM pool inspector: verifies factory membership and reads the pair, bin step, active bin, current fee and status.
 - ALMM pool creation from the Pools page using `ALMMFactoryClient.planCreatePool`, with ERC-20 bytecode checks, canonical token ordering, fresh preflight, wallet-side simulation, explicit wallet confirmation, receipt verification and factory-membership confirmation.
@@ -20,6 +20,14 @@ A standalone decentralized exchange interface for **GIWA Sepolia Testnet**, usin
 - Slippage setting UI and transaction-safety messaging.
 - Ammora SDK dependency pinned to 0.3.9.
 - GitHub Actions workflow for typecheck and production build.
+
+## Wallet connection
+
+Clicking **Connect wallet** opens a picker:
+
+- **Browser wallets** are discovered via EIP-6963 (with legacy injected-provider fallback) and listed with their own icon and name.
+- **WalletConnect** connects a mobile wallet by QR code. It needs a free project ID: create a project at [cloud.reown.com](https://cloud.reown.com), copy the Project ID, and set `VITE_WALLETCONNECT_PROJECT_ID` in `.env` locally or in the Vercel project's environment variables, then redeploy. The project ID is a public client identifier, not a secret. Without it, the WalletConnect option stays visible but explains that setup is required; injected wallets keep working.
+- On connect, the app requests accounts, then switches the wallet to GIWA Sepolia (chain ID 91342), adding the network first if the wallet does not know it. The last chosen wallet is remembered and restored silently on reload; Disconnect clears it and ends any WalletConnect session.
 
 ## Important integration boundary
 
