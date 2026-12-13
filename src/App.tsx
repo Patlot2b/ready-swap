@@ -2370,7 +2370,7 @@ export default function App() {
       <footer className="footer">
         <div className="footer-main">
           <a className="footer-brand" href="#top" onClick={(e) => { e.preventDefault(); setTab('Swap'); }}>READY SWAP</a>
-          <span>Independent DEX interface for the verified WETH / READY ALMM pool on GIWA Sepolia testnet. Test funds only.</span>
+          <span className="footer-blurb">Independent DEX interface on GIWA Sepolia testnet. Test funds only.</span>
           <span className="footer-powered">POWERED BY AMMORA SDK 0.3.9</span>
         </div>
         <nav className="footer-col" aria-label="Product">
