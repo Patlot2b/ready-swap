@@ -2030,7 +2030,6 @@ export default function App() {
         </nav>
         <nav className="footer-col" aria-label="Resources">
           <b>Resources</b>
-          <a href="https://github.com/Patlot2b/ready-swap" target="_blank" rel="noreferrer">GitHub / Docs <ExternalLink size={12} /></a>
           <a href="https://sepolia-explorer.giwa.io/" target="_blank" rel="noreferrer">GIWA Explorer <ExternalLink size={12} /></a>
           <button type="button" onClick={() => setTab('Faucet')}>Faucet</button>
           <button type="button" onClick={() => setTab('Portfolio')}>Portfolio</button>
