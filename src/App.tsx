@@ -6,6 +6,10 @@ import { READY_TOKEN_ADDRESS, GIWA_WETH_ADDRESS, TOKEN_REGISTRY } from './tokenR
 import { ammoraClientOptions, ammoraDeployment, ammoraRegistryAddress } from './ammoraDeployment';
 import { BinScale } from './components/BinScale';
 import {
+  GIWATER_CONTRACTS, GIWATER_TOKENS, buildGiwaterSwapCalldata, fetchGiwaterUsdPrices,
+  isGiwaterSymbol, permit2Abi, quoteGiwaterRoute, type GiwaterSymbol,
+} from './giwater';
+import {
   ensureGiwaChain, forgetWalletConnectProvider, friendlyWalletError,
   getWalletConnectProvider, legacyWalletOptions, peekWalletConnectProvider,
   requestEip6963Providers, walletConnectProjectId,
@@ -113,6 +117,10 @@ export default function App() {
   const [slippage, setSlippage] = useState('0.5');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [swapPickerTarget, setSwapPickerTarget] = useState<'input' | 'output' | null>(null);
+  const [swapInSymbol, setSwapInSymbol] = useState('WETH');
+  const [swapOutSymbol, setSwapOutSymbol] = useState('READY');
+  const [giwaterPrices, setGiwaterPrices] = useState<Record<GiwaterSymbol, number | null>>({ USDC: 1, BTC: null, AAPL: null, SKHY: null, SPCX: null });
+  const [giwaterRouteLabel, setGiwaterRouteLabel] = useState('');
   const [swapPickerSearch, setSwapPickerSearch] = useState('');
   const [heroWordIndex, setHeroWordIndex] = useState(0);
   const [portfolioTab, setPortfolioTab] = useState<'positions' | 'liquidity' | 'transactions'>('positions');
@@ -229,6 +237,21 @@ export default function App() {
     }
     void refreshEthUsdPrice();
     const interval = window.setInterval(() => void refreshEthUsdPrice(), 30000);
+    return () => { cancelled = true; window.clearInterval(interval); };
+  }, []);
+
+  // Giwater token USD prices are pool-implied: mock USDC is the $1 reference
+  // and each token is quoted into USDC through its best seeded pool.
+  useEffect(() => {
+    let cancelled = false;
+    async function refreshGiwaterPrices() {
+      try {
+        const prices = await fetchGiwaterUsdPrices(giwaPublicClient);
+        if (!cancelled) setGiwaterPrices(prices);
+      } catch { /* Keep last known prices; quotes still come from CLQuoter. */ }
+    }
+    void refreshGiwaterPrices();
+    const interval = window.setInterval(() => void refreshGiwaterPrices(), 60000);
     return () => { cancelled = true; window.clearInterval(interval); };
   }, []);
 
@@ -414,11 +437,9 @@ export default function App() {
         setInputTokenBalance('—');
         return;
       }
-      const inputTokenAddress = getAddress(
-        quoteDirection === 'base-to-quote'
-          ? poolResult?.baseToken ?? GIWA_WETH_ADDRESS
-          : poolResult?.quoteToken ?? READY_TOKEN_ADDRESS,
-      );
+      const inputToken = TOKEN_REGISTRY.find(token => token.symbol === swapInSymbol);
+      if (!inputToken?.address) { setInputTokenBalance('—'); return; }
+      const inputTokenAddress = getAddress(inputToken.address);
       try {
         const [balance, decimals, symbol] = await Promise.all([
           giwaPublicClient.readContract({ address: inputTokenAddress, abi: erc20Abi, functionName: 'balanceOf', args: [getAddress(account)] }),
@@ -432,7 +453,7 @@ export default function App() {
     }
     void refreshInputTokenBalance();
     return () => { cancelled = true; };
-  }, [account, isTestnet, poolResult, quoteDirection]);
+  }, [account, isTestnet, swapInSymbol]);
 
   useEffect(() => {
     let cancelled = false;
@@ -441,11 +462,9 @@ export default function App() {
         setOutputTokenBalance('—');
         return;
       }
-      const outputTokenAddress = getAddress(
-        quoteDirection === 'base-to-quote'
-          ? poolResult?.quoteToken ?? READY_TOKEN_ADDRESS
-          : poolResult?.baseToken ?? GIWA_WETH_ADDRESS,
-      );
+      const outputToken = TOKEN_REGISTRY.find(token => token.symbol === swapOutSymbol);
+      if (!outputToken?.address) { setOutputTokenBalance('—'); return; }
+      const outputTokenAddress = getAddress(outputToken.address);
       try {
         const [balance, decimals, symbol] = await Promise.all([
           giwaPublicClient.readContract({ address: outputTokenAddress, abi: erc20Abi, functionName: 'balanceOf', args: [getAddress(account)] }),
@@ -459,11 +478,49 @@ export default function App() {
     }
     void refreshOutputTokenBalance();
     return () => { cancelled = true; };
-  }, [account, isTestnet, poolResult, quoteDirection]);
+  }, [account, isTestnet, swapOutSymbol]);
 
   useEffect(() => {
     let cancelled = false;
     const amountText = fromAmount.trim();
+    const giwaterPair = isGiwaterSymbol(swapInSymbol) && isGiwaterSymbol(swapOutSymbol) && swapInSymbol !== swapOutSymbol;
+    const ammoraPair = (swapInSymbol === 'WETH' && swapOutSymbol === 'READY')
+      || (swapInSymbol === 'READY' && swapOutSymbol === 'WETH');
+    if (!ammoraPair && !giwaterPair) {
+      setSwapQuotePreview('');
+      setGiwaterRouteLabel('');
+      setSwapQuotePreviewStatus(amountText ? 'No verified route for this pair.' : '');
+      return;
+    }
+    if (giwaterPair) {
+      if (!/^\d+(\.\d+)?$/.test(amountText) || Number(amountText) <= 0) {
+        setSwapQuotePreview('');
+        setSwapQuotePreviewStatus('');
+        return;
+      }
+      setSwapQuotePreview('');
+      setSwapQuotePreviewStatus('Calculating estimate…');
+      const timer = setTimeout(async () => {
+        try {
+          const inToken = GIWATER_TOKENS[swapInSymbol as GiwaterSymbol];
+          const outToken = GIWATER_TOKENS[swapOutSymbol as GiwaterSymbol];
+          const amountIn = parseUnits(amountText, inToken.decimals);
+          const quote = await quoteGiwaterRoute(
+            giwaPublicClient, swapInSymbol as GiwaterSymbol, swapOutSymbol as GiwaterSymbol, amountIn,
+          );
+          if (cancelled) return;
+          setGiwaterRouteLabel(quote.routeLabel);
+          setSwapQuotePreview(formatUnits(quote.amountOut, outToken.decimals));
+          setSwapQuotePreviewStatus(`Estimated receive: ${swapOutSymbol}`);
+        } catch (error) {
+          if (!cancelled) {
+            setSwapQuotePreview('');
+            setSwapQuotePreviewStatus(error instanceof Error ? error.message : 'Quote unavailable.');
+          }
+        }
+      }, 450);
+      return () => { cancelled = true; clearTimeout(timer); };
+    }
     if (!poolResult || !isAddress(poolAddress)
       || !/^\d+(\.\d+)?$/.test(amountText) || Number(amountText) <= 0) {
       setSwapQuotePreview('');
@@ -508,7 +565,7 @@ export default function App() {
       }
     }, 450);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [account, isTestnet, poolResult, poolAddress, quoteDirection, fromAmount, slippage]);
+  }, [account, isTestnet, poolResult, poolAddress, quoteDirection, fromAmount, slippage, swapInSymbol, swapOutSymbol]);
 
   async function disconnectWallet() {
     const provider = getWalletProvider();
@@ -1196,14 +1253,147 @@ export default function App() {
     } finally { setWithdrawLoading(false); }
   }
 
+
+  // Giwater exact-input swap through its seeded pools (UniversalRouter +
+  // Permit2). Mirrors the Ammora flow: fresh quote, balance check, exact
+  // approvals, wallet simulation, explicit confirmations, receipt check.
+  async function prepareGiwaterSwap() {
+    const from = swapInSymbol as GiwaterSymbol;
+    const to = swapOutSymbol as GiwaterSymbol;
+    const inToken = GIWATER_TOKENS[from];
+    const outToken = GIWATER_TOKENS[to];
+    const amountIn = parseUnits(fromAmount, inToken.decimals);
+    const balance = await giwaPublicClient.readContract({
+      address: inToken.address, abi: erc20Abi, functionName: 'balanceOf', args: [getAddress(account)],
+    });
+    if (balance < amountIn) throw new Error(`Insufficient ${from} balance for the entered amount.`);
+    const slippageBps = Math.round(Number(slippage) * 100);
+    if (!Number.isInteger(slippageBps) || slippageBps < 0 || slippageBps >= 10000) throw new Error('Invalid slippage value.');
+    const quote = await quoteGiwaterRoute(giwaPublicClient, from, to, amountIn);
+    const minimumOut = (quote.amountOut * BigInt(10000 - slippageBps)) / 10000n;
+    const review: SwapReview = {
+      pool: GIWATER_CONTRACTS.universalRouter,
+      inputToken: inToken.address,
+      outputToken: outToken.address,
+      input: `${formatUnits(amountIn, inToken.decimals)} ${from}`,
+      output: `${formatUnits(quote.amountOut, outToken.decimals)} ${to}`,
+      minimum: `${formatUnits(minimumOut, outToken.decimals)} ${to}`,
+      inputRaw: amountIn.toString(),
+      outputRaw: quote.amountOut.toString(),
+      minimumRaw: minimumOut.toString(),
+      approvals: [
+        { token: inToken.address, spender: GIWATER_CONTRACTS.permit2, amount: amountIn.toString() },
+        { token: inToken.address, spender: GIWATER_CONTRACTS.universalRouter, amount: amountIn.toString() },
+      ],
+    };
+    setGiwaterRouteLabel(quote.routeLabel);
+    setSwapReview(review);
+    await executeGiwaterSwap(review);
+  }
+
+  async function executeGiwaterSwap(review: SwapReview) {
+    const from = swapInSymbol as GiwaterSymbol;
+    const to = swapOutSymbol as GiwaterSymbol;
+    const inToken = GIWATER_TOKENS[from];
+    const amountIn = BigInt(review.inputRaw);
+    const walletAccount = getAddress(account);
+    const [activeChain, activeAccounts] = await Promise.all([
+      getWalletProvider()!.request({ method: 'eth_chainId' }) as Promise<string>,
+      getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>,
+    ]);
+    if (Number.parseInt(activeChain, 16) !== GIWA_TESTNET_CHAIN_ID
+      || activeAccounts[0]?.toLowerCase() !== account.toLowerCase()) {
+      throw new Error('Wallet account or network changed. Reconnect to GIWA Sepolia and prepare the swap again.');
+    }
+    // Re-quote immediately before signing; abort if output fell below the
+    // reviewed minimum.
+    const quote = await quoteGiwaterRoute(giwaPublicClient, from, to, amountIn);
+    if (quote.amountOut < BigInt(review.minimumRaw)) {
+      setSwapReview(null);
+      throw new Error('The price moved below your reviewed minimum. Prepare a new quote and review the latest details.');
+    }
+    const slippageBps = Math.round(Number(slippage) * 100);
+    const minimumOut = (quote.amountOut * BigInt(10000 - slippageBps)) / 10000n;
+    const wallet = createWalletClient({ chain: giwaPublicClient.chain, transport: custom(getWalletProvider()! as never) });
+    // 1) Exact ERC-20 allowance to Permit2.
+    const erc20Allowance = await giwaPublicClient.readContract({
+      address: inToken.address, abi: erc20Abi, functionName: 'allowance',
+      args: [walletAccount, GIWATER_CONTRACTS.permit2],
+    });
+    if (erc20Allowance < amountIn) {
+      const hash = await wallet.writeContract({
+        account: walletAccount, chain: giwaPublicClient.chain,
+        address: inToken.address, abi: erc20Abi, functionName: 'approve',
+        args: [GIWATER_CONTRACTS.permit2, amountIn],
+      });
+      const receipt = await giwaPublicClient.waitForTransactionReceipt({ hash });
+      if (receipt.status !== 'success') throw new Error('Permit2 approval transaction failed. Swap was not submitted.');
+    }
+    // 2) Exact Permit2 allowance for the UniversalRouter, short expiry.
+    const [permitAmount, permitExpiration] = await giwaPublicClient.readContract({
+      address: GIWATER_CONTRACTS.permit2, abi: permit2Abi, functionName: 'allowance',
+      args: [walletAccount, inToken.address, GIWATER_CONTRACTS.universalRouter],
+    });
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    if (permitAmount < amountIn || Number(permitExpiration) <= nowSeconds + 60) {
+      const hash = await wallet.writeContract({
+        account: walletAccount, chain: giwaPublicClient.chain,
+        address: GIWATER_CONTRACTS.permit2, abi: permit2Abi, functionName: 'approve',
+        args: [inToken.address, GIWATER_CONTRACTS.universalRouter, amountIn, nowSeconds + 1800],
+      });
+      const receipt = await giwaPublicClient.waitForTransactionReceipt({ hash });
+      if (receipt.status !== 'success') throw new Error('Permit2 allowance transaction failed. Swap was not submitted.');
+    }
+    const [chainBeforeSwap, accountsBeforeSwap] = await Promise.all([
+      getWalletProvider()!.request({ method: 'eth_chainId' }) as Promise<string>,
+      getWalletProvider()!.request({ method: 'eth_accounts' }) as Promise<string[]>,
+    ]);
+    if (Number.parseInt(chainBeforeSwap, 16) !== GIWA_TESTNET_CHAIN_ID
+      || accountsBeforeSwap[0]?.toLowerCase() !== account.toLowerCase()) {
+      throw new Error('The wallet changed after approval. Swap cancelled; check the network and account before preparing again.');
+    }
+    const call = buildGiwaterSwapCalldata({
+      from, to, quote, amountOutMinimum: minimumOut,
+      deadline: BigInt(nowSeconds + 1200),
+    });
+    // Wallet-side simulation before anything is sent.
+    await giwaPublicClient.call({ account: walletAccount, to: call.to, data: call.data });
+    const hash = await wallet.sendTransaction({
+      account: walletAccount, chain: giwaPublicClient.chain, to: call.to, data: call.data,
+    });
+    setSwapTxHash(hash);
+    const receipt = await giwaPublicClient.waitForTransactionReceipt({ hash });
+    if (receipt.status !== 'success') throw new Error(`Swap transaction reverted: ${hash}`);
+    setSwapTxFailed(false);
+    setNotice(`Swap successful. Tx: ${hash}`);
+    setSwapReview(null);
+    await refreshWallet();
+  }
+
   async function prepareSwap() {
     setQuoteError('');
     setSwapReview(null);
     setSwapTxHash('');
     setSwapTxFailed(false);
     if (!account || !isTestnet) { setQuoteError('Connect your wallet to GIWA Sepolia first.'); return; }
-    if (!poolResult || !isAddress(poolAddress)) { setQuoteError('Find and inspect an ALMM pool in the Pools tab first.'); return; }
     if (!/^\d+(\.\d+)?$/.test(fromAmount) || Number(fromAmount) <= 0) { setQuoteError('Enter a valid token amount.'); return; }
+    const giwaterPair = isGiwaterSymbol(swapInSymbol) && isGiwaterSymbol(swapOutSymbol) && swapInSymbol !== swapOutSymbol;
+    const ammoraPair = (swapInSymbol === 'WETH' && swapOutSymbol === 'READY')
+      || (swapInSymbol === 'READY' && swapOutSymbol === 'WETH');
+    if (!ammoraPair && !giwaterPair) { setQuoteError('No verified route for this pair. WETH/READY trades on Ammora; BTC, USDC, AAPL, SKHY and SPCX trade on Giwater pools.'); return; }
+    if (giwaterPair) {
+      setSwapActionLoading(true);
+      try {
+        await prepareGiwaterSwap();
+      } catch (error) {
+        setSwapTxFailed(true);
+        setQuoteError(error instanceof Error ? error.message : 'Unable to prepare the Giwater swap.');
+      } finally {
+        setSwapActionLoading(false);
+      }
+      return;
+    }
+    if (!poolResult || !isAddress(poolAddress)) { setQuoteError('Find and inspect an ALMM pool in the Pools tab first.'); return; }
     setSwapActionLoading(true);
     try {
       const pool = getAddress(poolAddress);
@@ -1380,6 +1570,8 @@ export default function App() {
   }
 
   function switchSwapDirection() {
+    setSwapInSymbol(swapOutSymbol);
+    setSwapOutSymbol(swapInSymbol);
     setQuoteDirection((current) => current === 'base-to-quote' ? 'quote-to-base' : 'base-to-quote');
     setSwapReview(null);
     setQuoteResult(null);
@@ -1406,19 +1598,51 @@ export default function App() {
   const filteredSwapPickerTokens = TOKEN_REGISTRY.filter(token => token.enabled && token.address
     && `${token.name} ${token.symbol} ${token.address}`.toLowerCase().includes(swapPickerSearch.trim().toLowerCase()));
   const selectSwapToken = (symbol: string) => {
-    // The verified pool pair is WETH (base) / READY (quote); picking a token
-    // for one side simply sets the swap direction to match.
-    const wantBaseToQuote = swapPickerTarget === 'input' ? symbol === 'WETH' : symbol === 'READY';
-    setQuoteDirection(wantBaseToQuote ? 'base-to-quote' : 'quote-to-base');
+    // WETH/READY trades on the Ammora ALMM pool (direction state); Giwater
+    // tokens trade on Giwater seeded pools. Cross pairs have no verified
+    // route and are shown as such instead of quoting a fake price.
+    let nextIn = swapInSymbol;
+    let nextOut = swapOutSymbol;
+    if (swapPickerTarget === 'input') {
+      nextIn = symbol;
+      if (symbol === swapOutSymbol) nextOut = swapInSymbol;
+    } else {
+      nextOut = symbol;
+      if (symbol === swapInSymbol) nextIn = swapOutSymbol;
+    }
+    setSwapInSymbol(nextIn);
+    setSwapOutSymbol(nextOut);
+    if (nextIn === 'WETH' && nextOut === 'READY') setQuoteDirection('base-to-quote');
+    if (nextIn === 'READY' && nextOut === 'WETH') setQuoteDirection('quote-to-base');
     setSwapReview(null);
     setQuoteError('');
     setSwapPickerTarget(null);
   };
+  const tradeToken = (symbol: string) => {
+    if (isGiwaterSymbol(symbol)) {
+      setSwapInSymbol(symbol);
+      setSwapOutSymbol(symbol === 'USDC' ? 'BTC' : 'USDC');
+    } else if (symbol === 'READY') {
+      setSwapInSymbol('READY'); setSwapOutSymbol('WETH'); setQuoteDirection('quote-to-base');
+    } else {
+      setSwapInSymbol('WETH'); setSwapOutSymbol('READY'); setQuoteDirection('base-to-quote');
+    }
+    setSwapReview(null);
+    setQuoteError('');
+    setTab('Swap');
+  };
   const filteredExploreTokens = useMemo(() => TOKEN_REGISTRY.filter(token => `${token.name} ${token.symbol} ${token.address ?? ''}`.toLowerCase().includes(exploreSearch.trim().toLowerCase())), [exploreSearch]);
   const filteredPoolMatches = !poolResult || `${poolResult.pair} ${poolAddress}`.toLowerCase().includes(poolSearch.trim().toLowerCase());
-  const filteredPickerTokens = TOKEN_REGISTRY.filter(token => token.enabled && token.address && `${token.name} ${token.symbol} ${token.address}`.toLowerCase().includes(tokenPickerSearch.trim().toLowerCase()));
-  const swapInputSymbol = poolResult ? (quoteDirection === 'base-to-quote' ? poolResult.baseSymbol : poolResult.quoteSymbol) : (quoteDirection === 'base-to-quote' ? 'WETH' : 'READY');
-  const swapOutputSymbol = poolResult ? (quoteDirection === 'base-to-quote' ? poolResult.quoteSymbol : poolResult.baseSymbol) : (quoteDirection === 'base-to-quote' ? 'READY' : 'WETH');
+  const filteredPickerTokens = TOKEN_REGISTRY.filter(token => token.enabled && token.source === 'ammora' && token.address && `${token.name} ${token.symbol} ${token.address}`.toLowerCase().includes(tokenPickerSearch.trim().toLowerCase()));
+  const swapInputSymbol = swapInSymbol;
+  const swapOutputSymbol = swapOutSymbol;
+  const isGiwaterPair = isGiwaterSymbol(swapInSymbol) && isGiwaterSymbol(swapOutSymbol) && swapInSymbol !== swapOutSymbol;
+  const isAmmoraPair = (swapInSymbol === 'WETH' && swapOutSymbol === 'READY')
+    || (swapInSymbol === 'READY' && swapOutSymbol === 'WETH');
+  const hasVerifiedRoute = isAmmoraPair || isGiwaterPair;
+  const swapRouteLabel = isGiwaterPair
+    ? (giwaterRouteLabel || 'Giwater · seeded pools')
+    : isAmmoraPair ? 'ALMM · Exact-input' : 'No verified route';
 
   const hasVerifiedReadyPool = Boolean(poolResult
     && poolResult.baseToken.toLowerCase() === GIWA_WETH_ADDRESS.toLowerCase()
@@ -1439,16 +1663,16 @@ export default function App() {
   const activeBinLockedUsd = hasVerifiedReadyPool && ethUsdPrice && readyUsdPrice && poolResult
     ? Number(poolResult.activeBaseReserve) * ethUsdPrice + Number(poolResult.activeQuoteReserve) * readyUsdPrice
     : null;
-  const tokenUsdPrice = (symbol: string) => symbol === 'WETH' ? ethUsdPrice : symbol === 'READY' ? readyUsdPrice : null;
+  const tokenUsdPrice = (symbol: string) => symbol === 'WETH' ? ethUsdPrice
+    : symbol === 'READY' ? readyUsdPrice
+    : isGiwaterSymbol(symbol) ? giwaterPrices[symbol] : null;
 
   // --- Rebuild derived UI values (display only; no transaction logic) ---
   const inputBalanceNumeric = /^\d+(\.\d+)?/.test(inputTokenBalance)
     ? inputTokenBalance.match(/^\d+(\.\d+)?/)![0] : '';
   const applyPercentOfBalance = (percent: number) => {
     if (!inputBalanceNumeric) return;
-    const decimals = poolResult
-      ? (quoteDirection === 'base-to-quote' ? poolResult.baseDecimals : poolResult.quoteDecimals)
-      : 18;
+    const decimals = TOKEN_REGISTRY.find(token => token.symbol === swapInSymbol)?.decimals ?? 18;
     try {
       const raw = parseUnits(inputBalanceNumeric, decimals);
       const portion = percent >= 100 ? raw : (raw * BigInt(percent)) / 100n;
@@ -1460,7 +1684,14 @@ export default function App() {
   const priceImpactPct = (() => {
     const amountIn = Number(fromAmount);
     const amountOut = Number(swapQuotePreview);
-    if (!poolResult || !(amountIn > 0) || !(amountOut > 0)) return null;
+    if (!(amountIn > 0) || !(amountOut > 0)) return null;
+    if (isGiwaterPair) {
+      const inUsd = tokenUsdPrice(swapInSymbol);
+      const outUsd = tokenUsdPrice(swapOutSymbol);
+      if (!inUsd || !outUsd) return null;
+      return (1 - (amountOut * outUsd) / (amountIn * inUsd)) * 100;
+    }
+    if (!poolResult) return null;
     const spotRate = quoteDirection === 'base-to-quote'
       ? poolResult.spotPriceQuotePerBase : poolResult.spotPriceBasePerQuote;
     if (!(spotRate > 0)) return null;
@@ -1533,7 +1764,7 @@ export default function App() {
           <section className="hero-band">
             <div className="eyebrow"><span className="eyebrow-line" />READY SWAP · GIWA SEPOLIA TESTNET</div>
             <h1>Swap into <span className="hero-rotator" key={heroWordIndex}>{heroWords[heroWordIndex]}</span><span className="heading-period">.</span></h1>
-            <p>Trade WETH and READY on the factory-verified ALMM pool, provide liquidity in bins, and see every quote, approval and minimum output before your wallet signs.</p>
+            <p>Trade WETH and READY on the factory-verified ALMM pool, or Giwater-verified BTC, USDC, AAPL, SKHY and SPCX on Giwater seeded pools — every quote, approval and minimum output shown before your wallet signs.</p>
             <div className="hero-ctas">
               <a className="primary-button hero-cta" href="#swap-card">Start swapping <ArrowRight size={16} /></a>
               <button type="button" className="secondary-button hero-cta" onClick={() => setTab('Pools')}>Explore pools</button>
@@ -1585,11 +1816,11 @@ export default function App() {
                     </button>
                   ))}
                 </div>
-                <div className="amount-foot"><span>Amount in</span><span>{poolResult ? 'Verified pool' : 'No pool selected'}</span></div>
+                <div className="amount-foot"><span>Amount in</span><span>{isGiwaterPair ? 'Giwater verified' : isAmmoraPair ? 'Verified pool' : 'No verified route'}</span></div>
               </div>
 
               <div className="switch-wrap">
-                <button type="button" className="switch-button" onClick={switchSwapDirection} aria-label="Switch tokens" title="Switch WETH and READY" aria-pressed={quoteDirection === 'quote-to-base'}>
+                <button type="button" className="switch-button" onClick={switchSwapDirection} aria-label="Switch tokens" title="Switch tokens" aria-pressed={quoteDirection === 'quote-to-base'}>
                   <ArrowDownUp size={17} />
                 </button>
               </div>
@@ -1607,12 +1838,12 @@ export default function App() {
               </div>
 
               <div className="trade-details">
-                <div><span>Pool price</span><b>{hasVerifiedReadyPool ? '1 WETH = ' + formatPoolSpotPrice(poolResult!.spotPriceQuotePerBase) + ' READY' : '—'}</b></div>
-                <div><span>USD reference</span><b>{ethUsdPrice ? '1 WETH ≈ ' + formatUsdPrice(ethUsdPrice) + ' · 1 READY ≈ ' + formatUsdPrice(readyUsdPrice) : 'ETH/USD unavailable'}</b></div>
+                <div><span>Pool price</span><b>{isGiwaterPair ? swapRouteLabel : hasVerifiedReadyPool ? '1 WETH = ' + formatPoolSpotPrice(poolResult!.spotPriceQuotePerBase) + ' READY' : '—'}</b></div>
+                <div><span>USD reference</span><b>{'1 ' + swapInputSymbol + ' ≈ ' + formatUsdPrice(tokenUsdPrice(swapInputSymbol)) + ' · 1 ' + swapOutputSymbol + ' ≈ ' + formatUsdPrice(tokenUsdPrice(swapOutputSymbol))}</b></div>
                 <div><span>Price impact (vs spot, incl. fee)</span><b className={priceImpactClass}>{priceImpactPct === null ? '—' : priceImpactPct.toFixed(2) + '%'}</b></div>
                 <div><span>Slippage tolerance</span><b>{slippage}%</b></div>
                 <div><span>Network fee</span><b>—</b></div>
-                <div><span>Route</span><b>{poolResult ? 'ALMM · Exact-input' : 'No verified route'}</b></div>
+                <div><span>Route</span><b>{swapRouteLabel}</b></div>
               </div>
 
               {!swapReview && swapQuotePreview && (
@@ -1621,13 +1852,13 @@ export default function App() {
                   <div><span>You send</span><b>{fromAmount} {swapInputSymbol}</b></div>
                   <div><span>Estimated receive</span><b>{swapQuotePreview} {swapOutputSymbol}</b></div>
                   <div><span>Minimum receive ({slippage}% slippage)</span><b>{estimatedMinimumReceive} {swapOutputSymbol}</b></div>
-                  <div><span>Route</span><b>ALMM · Exact-input · {poolResult ? poolResult.pair : '—'}</b></div>
+                  <div><span>Route</span><b>{isGiwaterPair ? swapRouteLabel : 'ALMM · Exact-input · ' + (poolResult ? poolResult.pair : '—')}</b></div>
                   <p>Final quote, approvals and minimum output are rechecked in your wallet flow before anything is submitted.</p>
                 </div>
               )}
 
-              <button type="button" className="primary-button swap-cta" onClick={() => { if (!account) openWalletModal(); else if (!isTestnet) void requestTestnetSwitch(); else void prepareSwap(); }} disabled={swapActionLoading || connecting || Boolean(account && isTestnet && !poolResult)}>
-                {swapActionLoading ? 'Preparing…' : !account ? 'Connect wallet to swap' : !isTestnet ? 'Switch to GIWA Sepolia' : 'READY SWAP'}
+              <button type="button" className="primary-button swap-cta" onClick={() => { if (!account) openWalletModal(); else if (!isTestnet) void requestTestnetSwitch(); else void prepareSwap(); }} disabled={swapActionLoading || connecting || Boolean(account && isTestnet && (!hasVerifiedRoute || (isAmmoraPair && !poolResult)))}>
+                {swapActionLoading ? 'Preparing…' : !account ? 'Connect wallet to swap' : !isTestnet ? 'Switch to GIWA Sepolia' : !hasVerifiedRoute ? 'No verified route' : 'READY SWAP'}
               </button>
 
               <SwapTxLifecycle
@@ -1687,12 +1918,12 @@ export default function App() {
                 <div><span>Pool</span><b>{poolResult ? poolResult.pair : 'Discovering…'}</b></div>
                 <div><span>Pool value (est.)</span><b>{formatUsdPrice(wholePoolLockedUsd)}</b></div>
                 <div><span>Active bin</span><b>{poolResult ? `${poolResult.activeBin} · ${poolResult.binStep} bps` : '—'}</b></div>
-                <div><span>Route</span><b>ALMM · Exact-input</b></div>
+                <div><span>Route</span><b>{swapRouteLabel}</b></div>
               </div>
               {binScaleProps
                 ? <BinScale {...binScaleProps} />
                 : <div className="bin-scale bin-scale-empty">{poolLoading ? 'Discovering the verified WETH / READY pool…' : 'Bin scale appears once the verified pool state loads.'}</div>}
-              <div className="safety-note"><LockKeyhole size={13} /> Only verified ALMM pools are supported. Approvals are limited to the planned amounts, quotes are rechecked before submission, and the wallet requests confirmation for every transaction.</div>
+              <div className="safety-note"><LockKeyhole size={13} /> Only verified pools are supported: WETH/READY on Ammora ALMM, and Giwater-verified tokens on Giwater seeded pools via Permit2. Approvals are limited to the planned amounts, quotes are rechecked before submission, and the wallet requests confirmation for every transaction.</div>
             </aside>
           </section>
           {swapPickerTarget && (
@@ -1720,7 +1951,7 @@ export default function App() {
                   ))}
                   {filteredSwapPickerTokens.length === 0 && <p className="readonly-note">No verified tokens match your search.</p>}
                 </div>
-                <p className="readonly-note">Only tokens that pass the Ammora Registry policy can trade here. Always check the contract address.</p>
+                <p className="readonly-note">Only verified tokens trade here: WETH/READY via Ammora policy, BTC/USDC/AAPL/SKHY/SPCX via Giwater's official deployment. Cross pairs without a verified pool show no route. Always check the contract address.</p>
               </section>
             </div>
           )}
@@ -1730,7 +1961,7 @@ export default function App() {
         {tab === 'Explore' && (
           <section className="page">
             <div className="page-head">
-              <div><div className="eyebrow"><span className="eyebrow-line" />GIWA SEPOLIA</div><h1>Explore tokens<span className="heading-period">.</span></h1><p>Enabled assets on the verified READY SWAP registry.</p></div>
+              <div><div className="eyebrow"><span className="eyebrow-line" />GIWA SEPOLIA</div><h1>Explore tokens<span className="heading-period">.</span></h1><p>Verified assets only: Ammora ALMM tokens plus Giwater-verified mock tokens (testnet, no real value).</p></div>
               <label className="search-box"><Search size={17} />
                 <input value={exploreSearch} onChange={e => setExploreSearch(e.target.value)} placeholder="Search tokens" aria-label="Search tokens" />
                 {exploreSearch && <button type="button" className="search-clear" onClick={() => setExploreSearch('')} aria-label="Clear token search"><X size={15} /></button>}
@@ -1744,7 +1975,7 @@ export default function App() {
             </div>
             <div className="explore-summary">
               <span>{filteredExploreTokens.length} of {TOKEN_REGISTRY.length} tokens</span>
-              <span>USD: Hyperliquid ETH mid · READY from verified WETH/READY pool</span>
+              <span>USD: Hyperliquid ETH mid · READY from WETH/READY pool · Giwater tokens pool-implied vs mock USDC</span>
             </div>
             {filteredExploreTokens.length ? (
               <div className="token-grid">
@@ -1753,14 +1984,14 @@ export default function App() {
                     <div className="token-card-top">
                       <img className="token-avatar" src={token.symbol === 'USDCR' ? '/logos/usdcr-v2.svg' : `/logos/${token.symbol.toLowerCase()}.svg`} alt={`${token.symbol} logo`} loading="lazy" />
                       <div className="token-meta"><b>{token.name}</b><span>{token.symbol}</span></div>
-                      <span className={`status-pill ${token.enabled ? 'good' : ''}`}>{token.enabled ? 'Active' : 'Planned'}</span>
+                      <span className={`status-pill ${token.enabled ? 'good' : ''}`}>{token.source === 'giwater' ? 'Giwater verified' : token.enabled ? 'Active' : 'Planned'}</span>
                     </div>
                     <div className="token-card-price"><span>Price USD</span><strong>{formatUsdPrice(tokenUsdPrice(token.symbol))}</strong></div>
                     <div className="token-card-rows">
                       <div><span>Balance</span><b>{!account ? '—' : chainId !== GIWA_TESTNET_CHAIN_ID ? 'Switch network' : `${exploreBalances[token.symbol] ?? 'Loading…'} ${token.symbol}`}</b></div>
                       <div><span>Contract</span><b>{token.address ? shortAddress(token.address) : 'Not configured'}</b></div>
                     </div>
-                    <button type="button" className="secondary-button full" onClick={() => setTab('Swap')}>Trade {token.symbol}</button>
+                    <button type="button" className="secondary-button full" onClick={() => tradeToken(token.symbol)}>Trade {token.symbol}</button>
                   </article>
                 ))}
               </div>
@@ -1783,7 +2014,7 @@ export default function App() {
                       <td>{token.symbol === 'READY' || token.symbol === 'WETH' ? formatUsdPrice(wholePoolLockedUsd) : '—'}</td>
                       <td>Not indexed yet</td>
                       <td>{account && isTestnet ? `${exploreBalances[token.symbol] ?? '—'} ${token.symbol}` : '—'}</td>
-                      <td><button type="button" className="secondary-button" onClick={() => setTab('Swap')}>Trade</button></td>
+                      <td><button type="button" className="secondary-button" onClick={() => tradeToken(token.symbol)}>Trade</button></td>
                     </tr>
                   ))}
                 </tbody>
