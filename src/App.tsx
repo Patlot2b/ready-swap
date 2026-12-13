@@ -1,49 +1,26 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPublicClient, createWalletClient, custom, defineChain, erc20Abi, formatEther, formatUnits, getAddress, http, isAddress, parseAbi, parseEventLogs, parseUnits, zeroAddress } from 'viem';
 import { ALMMClient, ALMMFactoryClient, almmBinPoolAbi, almmFactoryAbi, almmPositionManagerAbi, buildRegisterStandardToken, getALMMBinIdFromPriceX128, planERC20Approvals, minOutFromSlippage } from '@ammora-protocol/sdk';
 import { ArrowDownUp, ArrowLeftRight, ArrowRight, BarChart3, ChevronDown, CircleHelp, Clock3, Coins, Compass, Droplets, ExternalLink, Globe2, History, LayoutGrid, LockKeyhole, Moon, PieChart, PiggyBank, Search, Settings2, ShieldCheck, Sun, TrendingUp, Wallet, X } from 'lucide-react';
 import { READY_TOKEN_ADDRESS, GIWA_WETH_ADDRESS, TOKEN_REGISTRY } from './tokenRegistry';
 import { ammoraClientOptions, ammoraDeployment, ammoraRegistryAddress } from './ammoraDeployment';
 import { BinScale } from './components/BinScale';
+import {
+  ensureGiwaChain, forgetWalletConnectProvider, friendlyWalletError,
+  getWalletConnectProvider, legacyWalletOptions, peekWalletConnectProvider,
+  requestEip6963Providers, walletConnectProjectId,
+  WALLET_CHOICE_STORAGE_KEY, WALLET_DISCONNECTED_STORAGE_KEY,
+  type Eip1193Provider, type WalletOption,
+} from './wallet';
 import { SwapTxLifecycle } from './components/SwapTxLifecycle';
 
-type Eip1193Provider = {
-  request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
-  on?: (event: string, cb: (...args: unknown[]) => void) => void;
-  removeListener?: (event: string, cb: (...args: unknown[]) => void) => void;
-  providers?: Eip1193Provider[];
-  isOkxWallet?: boolean;
-  isOKEx?: boolean;
-  isMetaMask?: boolean;
-  isRabby?: boolean;
-  isTrust?: boolean;
-};
-declare global {
-  interface Window {
-    ethereum?: Eip1193Provider;
-    okxwallet?: Eip1193Provider;
-    rabby?: Eip1193Provider;
-  }
-}
+// The provider the user explicitly picked in the wallet modal (or silently
+// restored from their last choice). All handlers read it via getWalletProvider.
 let activeWalletProvider: Eip1193Provider | undefined;
 function getWalletProvider(): Eip1193Provider | undefined {
-  const ethereum = window.ethereum;
-  const candidates = [
-    window.okxwallet,
-    ...(ethereum?.providers ?? []),
-    window.rabby,
-    ethereum,
-  ].filter((provider, index, all): provider is Eip1193Provider =>
-    Boolean(provider) && all.indexOf(provider) === index,
-  );
-  return activeWalletProvider
-    ?? candidates.find(provider => provider.isOkxWallet || provider.isOKEx)
-    ?? candidates.find(provider => provider.isRabby)
-    ?? candidates.find(provider => provider.isMetaMask)
-    ?? candidates[0];
+  return activeWalletProvider;
 }
 const GIWA_TESTNET_CHAIN_ID = 91342;
-const GIWA_TESTNET_HEX = `0x${GIWA_TESTNET_CHAIN_ID.toString(16)}`;
 const giwaPublicClient = createPublicClient({
   chain: defineChain({
     id: ammoraDeployment.chain.id,
@@ -123,7 +100,15 @@ export default function App() {
   const [outputTokenBalance, setOutputTokenBalance] = useState('—');
   const [swapQuotePreview, setSwapQuotePreview] = useState('');
   const [swapQuotePreviewStatus, setSwapQuotePreviewStatus] = useState('');
-  const [connecting, setConnecting] = useState(false);
+  const [connectingId, setConnectingId] = useState<string | null>(null);
+  const connecting = connectingId !== null;
+  const [walletModalOpen, setWalletModalOpen] = useState(false);
+  const [announcedWallets, setAnnouncedWallets] = useState<WalletOption[]>([]);
+  const [walletError, setWalletError] = useState('');
+  const [providerVersion, setProviderVersion] = useState(0);
+  const walletRestoreStarted = useRef(false);
+  const announcedWalletsRef = useRef<WalletOption[]>([]);
+  useEffect(() => { announcedWalletsRef.current = announcedWallets; }, [announcedWallets]);
   const [fromAmount, setFromAmount] = useState('');
   const [slippage, setSlippage] = useState('0.5');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -269,7 +254,7 @@ export default function App() {
 
   async function refreshWallet() {
     try {
-      if (window.sessionStorage.getItem('ready-swap-wallet-disconnected') === '1') {
+      if (window.sessionStorage.getItem(WALLET_DISCONNECTED_STORAGE_KEY) === '1') {
         setAccount('');
         setChainId(null);
         setNativeBalance('—');
@@ -295,17 +280,103 @@ export default function App() {
   }
 
   useEffect(() => {
-    void refreshWallet();
+    if (!walletModalOpen) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setWalletModalOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [walletModalOpen]);
+
+  // EIP-6963 discovery: collect announced wallets for the picker modal.
+  useEffect(() => {
+    const onAnnounce = (event: WindowEventMap['eip6963:announceProvider']) => {
+      const { info, provider } = event.detail;
+      if (!info?.rdns || !provider) return;
+      setAnnouncedWallets(previous => {
+        const option: WalletOption = { id: info.rdns, name: info.name, icon: info.icon, rdns: info.rdns, kind: 'injected', provider };
+        const existing = previous.findIndex(item => item.rdns === info.rdns);
+        if (existing === -1) return [...previous, option];
+        const next = [...previous];
+        next[existing] = option;
+        return next;
+      });
+    };
+    window.addEventListener('eip6963:announceProvider', onAnnounce);
+    requestEip6963Providers();
+    return () => window.removeEventListener('eip6963:announceProvider', onAnnounce);
+  }, []);
+
+  // Silently restore the last wallet choice (eth_accounts only, never a
+  // prompt), unless the user explicitly disconnected this session.
+  useEffect(() => {
+    if (walletRestoreStarted.current) return;
+    walletRestoreStarted.current = true;
+    void (async () => {
+      try {
+        if (window.sessionStorage.getItem(WALLET_DISCONNECTED_STORAGE_KEY) === '1') return;
+      } catch { /* Continue if storage is unavailable. */ }
+      let storedChoice = '';
+      try { storedChoice = window.localStorage.getItem(WALLET_CHOICE_STORAGE_KEY) ?? ''; } catch { /* ignore */ }
+      // Give EIP-6963 wallets a moment to announce before matching the choice.
+      await new Promise(resolve => window.setTimeout(resolve, 350));
+      try {
+        if (storedChoice === 'walletconnect') {
+          if (!walletConnectProjectId()) return;
+          const provider = await getWalletConnectProvider();
+          const accounts = await provider.request({ method: 'eth_accounts' }) as string[];
+          if (!accounts[0]) return;
+          activeWalletProvider = provider;
+          setProviderVersion(version => version + 1);
+          await refreshWallet();
+          return;
+        }
+        const options = [...announcedWalletsRef.current, ...legacyWalletOptions(announcedWalletsRef.current)];
+        const ordered = storedChoice
+          ? [...options.filter(option => option.id === storedChoice), ...options.filter(option => option.id !== storedChoice)]
+          : options;
+        for (const option of ordered) {
+          if (!option.provider) continue;
+          // With a stored choice, only restore that wallet; without one,
+          // fall back to any already-authorized injected wallet.
+          if (storedChoice && option.id !== storedChoice) continue;
+          try {
+            const accounts = await option.provider.request({ method: 'eth_accounts' }) as string[];
+            if (!accounts[0]) continue;
+            activeWalletProvider = option.provider;
+            setProviderVersion(version => version + 1);
+            await refreshWallet();
+            return;
+          } catch { /* Try the next candidate. */ }
+        }
+      } catch { /* Silent restore is best-effort; the picker still works. */ }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Bind account/chain/disconnect listeners to the ACTIVE provider only;
+  // rebinding on providerVersion change cleans up the previous provider.
+  useEffect(() => {
     const provider = getWalletProvider();
+    if (!provider) return;
     const onAccounts = () => void refreshWallet();
     const onChain = () => void refreshWallet();
-    provider?.on?.('accountsChanged', onAccounts);
-    provider?.on?.('chainChanged', onChain);
-    return () => {
-      provider?.removeListener?.('accountsChanged', onAccounts);
-      provider?.removeListener?.('chainChanged', onChain);
+    const onDisconnect = () => {
+      activeWalletProvider = undefined;
+      setProviderVersion(version => version + 1);
+      setAccount('');
+      setChainId(null);
+      setNativeBalance('—');
+      setNotice('Wallet disconnected. Reconnect whenever you are ready.');
     };
-  }, []);
+    provider.on?.('accountsChanged', onAccounts);
+    provider.on?.('chainChanged', onChain);
+    provider.on?.('disconnect', onDisconnect);
+    return () => {
+      provider.removeListener?.('accountsChanged', onAccounts);
+      provider.removeListener?.('chainChanged', onChain);
+      provider.removeListener?.('disconnect', onDisconnect);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [providerVersion]);
 
   useEffect(() => {
     let cancelled = false;
@@ -439,8 +510,12 @@ export default function App() {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [account, isTestnet, poolResult, poolAddress, quoteDirection, fromAmount, slippage]);
 
-  function disconnectWallet() {
-    try { window.sessionStorage.setItem('ready-swap-wallet-disconnected', '1'); } catch { /* Local UI disconnect still applies for this render. */ }
+  async function disconnectWallet() {
+    const provider = getWalletProvider();
+    try { window.sessionStorage.setItem(WALLET_DISCONNECTED_STORAGE_KEY, '1'); } catch { /* Local UI disconnect still applies for this render. */ }
+    try { window.localStorage.removeItem(WALLET_CHOICE_STORAGE_KEY); } catch { /* ignore */ }
+    activeWalletProvider = undefined;
+    setProviderVersion(version => version + 1);
     setAccount('');
     setChainId(null);
     setNativeBalance('—');
@@ -454,32 +529,70 @@ export default function App() {
     setSwapQuotePreview('');
     setSwapQuotePreviewStatus('');
     setNotice('Wallet disconnected from READY SWAP. Reconnect whenever you are ready.');
+    // End the WalletConnect session too, so the next connect starts fresh.
+    if (provider && provider === peekWalletConnectProvider()) {
+      forgetWalletConnectProvider();
+      try { await provider.disconnect?.(); } catch { /* Session may already be gone. */ }
+    } else if (provider?.disconnect && provider.isWalletConnect) {
+      try { await provider.disconnect(); } catch { /* ignore */ }
+    }
   }
 
-  async function connectWallet() {
-    try { window.sessionStorage.removeItem('ready-swap-wallet-disconnected'); } catch { /* Continue if storage is unavailable. */ }
-    const provider = getWalletProvider();
-    if (!provider) { setNotice('Wallet not detected. Open READY SWAP in a browser with the OKX Wallet extension enabled, or use the OKX wallet browser.'); return; }
-    activeWalletProvider = provider;
-    setConnecting(true);
+  function openWalletModal() {
+    setWalletError('');
+    setWalletModalOpen(true);
+    requestEip6963Providers();
+  }
+
+  // Every "Connect wallet" button opens the picker instead of silently
+  // choosing a provider.
+  function connectWallet() {
+    openWalletModal();
+  }
+
+  async function connectWithOption(option: WalletOption) {
+    if (connectingId) return;
+    if (option.kind === 'walletconnect' && !walletConnectProjectId()) {
+      setWalletError('WalletConnect needs a project ID before QR connections can work. Set VITE_WALLETCONNECT_PROJECT_ID (free at cloud.reown.com) in the deployment environment, then redeploy.');
+      return;
+    }
+    setWalletError('');
+    setConnectingId(option.id);
+    try { window.sessionStorage.removeItem(WALLET_DISCONNECTED_STORAGE_KEY); } catch { /* Continue if storage is unavailable. */ }
     try {
-      const accounts = await provider.request({ method: 'eth_requestAccounts' }) as string[];
-      const chain = await provider.request({ method: 'eth_chainId' }) as string;
-      setAccount(accounts[0] ?? '');
-      setChainId(Number.parseInt(chain, 16));
+      const provider = option.provider ?? await getWalletConnectProvider();
+      const accounts = (option.kind === 'walletconnect' && provider.enable
+        ? await provider.enable()
+        : await provider.request({ method: 'eth_requestAccounts' })) as string[];
+      if (!accounts?.[0]) throw new Error('No account was returned by the wallet. Unlock it and try again.');
+      activeWalletProvider = provider;
+      setProviderVersion(version => version + 1);
+      try { window.localStorage.setItem(WALLET_CHOICE_STORAGE_KEY, option.id); } catch { /* ignore */ }
+      setWalletModalOpen(false);
+      try {
+        await ensureGiwaChain(provider);
+        setNotice('Wallet connected to GIWA Sepolia.');
+      } catch (chainError) {
+        setNotice(`${friendlyWalletError(chainError, 'Could not switch networks automatically.')} Transactions stay disabled until you switch to GIWA Sepolia.`);
+      }
       await refreshWallet();
-      setNotice(Number.parseInt(chain, 16) === GIWA_TESTNET_CHAIN_ID ? 'Wallet connected to GIWA Testnet.' : 'Wallet connected, but transactions are disabled until you switch to GIWA Testnet.');
-    } catch { setNotice('Wallet connection was cancelled or failed.'); }
-    finally { setConnecting(false); }
+    } catch (error) {
+      setWalletError(friendlyWalletError(error, 'Wallet connection was cancelled or failed.'));
+    } finally {
+      setConnectingId(null);
+    }
   }
 
   async function requestTestnetSwitch() {
     const provider = getWalletProvider();
-    if (!provider) return;
+    if (!provider) { openWalletModal(); return; }
     try {
-      await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: GIWA_TESTNET_HEX }] });
+      await ensureGiwaChain(provider);
       await refreshWallet();
-    } catch { setNotice('Could not switch automatically. Add GIWA Testnet using its official network details in your wallet, then reconnect.'); }
+      setNotice('Wallet switched to GIWA Sepolia.');
+    } catch (error) {
+      setNotice(friendlyWalletError(error, 'Could not switch automatically. Add GIWA Sepolia using its official network details in your wallet, then reconnect.'));
+    }
   }
 
   async function inspectPool(requestedPoolAddress?: string): Promise<boolean> {
@@ -1275,6 +1388,14 @@ export default function App() {
   }
 
 
+  const injectedWalletOptions = useMemo(
+    () => [...announcedWallets, ...legacyWalletOptions(announcedWallets)],
+    [announcedWallets, walletModalOpen],
+  );
+  const walletOptions: WalletOption[] = [
+    ...injectedWalletOptions,
+    { id: 'walletconnect', name: 'WalletConnect', kind: 'walletconnect' },
+  ];
   const navItems: { name: Tab; icon: typeof ArrowLeftRight }[] = [
     { name: 'Explore', icon: Compass }, { name: 'Swap', icon: ArrowLeftRight }, { name: 'Pools', icon: Droplets }, { name: 'Earn', icon: PiggyBank }, { name: 'Faucet', icon: Coins },
   ];
@@ -1505,7 +1626,7 @@ export default function App() {
                 </div>
               )}
 
-              <button type="button" className="primary-button swap-cta" onClick={prepareSwap} disabled={swapActionLoading || !account || !isTestnet || !poolResult}>
+              <button type="button" className="primary-button swap-cta" onClick={() => { if (!account) openWalletModal(); else if (!isTestnet) void requestTestnetSwitch(); else void prepareSwap(); }} disabled={swapActionLoading || connecting || Boolean(account && isTestnet && !poolResult)}>
                 {swapActionLoading ? 'Preparing…' : !account ? 'Connect wallet to swap' : !isTestnet ? 'Switch to GIWA Sepolia' : 'READY SWAP'}
               </button>
 
@@ -2052,6 +2173,51 @@ export default function App() {
           </button>
         ))}
       </nav>
+
+      {walletModalOpen && (
+        <div className="modal-backdrop" role="presentation" onClick={() => setWalletModalOpen(false)}>
+          <section className="modal wallet-modal" role="dialog" aria-modal="true" aria-label="Connect a wallet" onClick={event => event.stopPropagation()}>
+            <div className="modal-head">
+              <div><b>Connect a wallet</b><small>Choose how to connect to GIWA Sepolia testnet</small></div>
+              <button type="button" onClick={() => setWalletModalOpen(false)} aria-label="Close wallet selector">×</button>
+            </div>
+            {walletError && <p className="pool-error" role="alert">{walletError}</p>}
+            <div className="modal-list">
+              {walletOptions.map(option => (
+                <button type="button" className="modal-row" key={option.id}
+                  onClick={() => void connectWithOption(option)}
+                  disabled={connectingId !== null}
+                  aria-busy={connectingId === option.id}>
+                  {option.icon
+                    ? <img src={option.icon} alt="" />
+                    : <span className="wallet-option-icon"><Wallet size={18} /></span>}
+                  <span>
+                    <b>{option.name}</b>
+                    <small>{option.kind === 'walletconnect'
+                      ? (walletConnectProjectId() ? 'Scan a QR code with your mobile wallet' : 'QR code · project ID required, see below')
+                      : (option.rdns ?? 'Browser extension wallet')}</small>
+                  </span>
+                  <span className="modal-row-price"><b>{connectingId === option.id ? 'Connecting…' : ''}</b></span>
+                </button>
+              ))}
+            </div>
+            {injectedWalletOptions.length === 0 && (
+              <div className="wallet-install">
+                <p className="readonly-note">No browser wallet detected. Install one, or connect a mobile wallet with WalletConnect:</p>
+                <div className="wallet-install-links">
+                  <a href="https://metamask.io/download/" target="_blank" rel="noreferrer">MetaMask <ExternalLink size={12} /></a>
+                  <a href="https://www.okx.com/web3" target="_blank" rel="noreferrer">OKX Wallet <ExternalLink size={12} /></a>
+                  <a href="https://rabby.io/" target="_blank" rel="noreferrer">Rabby <ExternalLink size={12} /></a>
+                </div>
+              </div>
+            )}
+            {!walletConnectProjectId() && (
+              <p className="readonly-note">WalletConnect QR is not configured yet: it needs a free project ID from cloud.reown.com set as VITE_WALLETCONNECT_PROJECT_ID in the deployment environment.</p>
+            )}
+            <p className="readonly-note">READY SWAP never asks for your seed phrase or private key. Every transaction still needs your wallet confirmation.</p>
+          </section>
+        </div>
+      )}
     </div>
   );
 }
