@@ -713,3 +713,31 @@ a.more-card:hover, button.more-card:hover { border-color: var(--accent); transfo
   color: var(--accent-text); font-size: 12.5px; font-weight: 800; text-decoration: none;
 }
 .wallet-install-links a:hover { border-color: var(--accent); }
+
+/* Compact footer: single clearance for the mobile bottom nav, no stacked empty tail */
+.main-content { padding-bottom: 36px; }
+.footer {
+  width: 100%; max-width: 1220px; margin: 0 auto;
+  gap: 24px; padding: 28px clamp(18px, 4vw, 48px) 24px;
+}
+.footer-main { gap: 6px; line-height: 1.5; max-width: 340px; }
+.footer-blurb { text-wrap: balance; }
+.footer-col { gap: 7px; line-height: 1.35; }
+.footer-col b { margin-bottom: 1px; }
+@media (max-width: 1020px) {
+  .footer { gap: 20px; }
+}
+@media (max-width: 860px) {
+  .app-shell { padding-bottom: 0; }
+  .main-content { padding-bottom: 28px; }
+  .footer {
+    grid-template-columns: 1fr 1fr; gap: 18px 20px;
+    padding: 24px 18px calc(92px + env(safe-area-inset-bottom));
+  }
+  .footer-main { grid-column: 1 / -1; max-width: 420px; }
+  .footer-col:last-child {
+    grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap;
+    align-items: center; gap: 10px 14px;
+  }
+  .footer-col:last-child b { margin-bottom: 0; }
+}
