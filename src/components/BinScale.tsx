@@ -14,6 +14,15 @@ function formatPrice(value: number): string {
   }).format(value);
 }
 
+/** Compact reserve display: grouped thousands, capped decimals. Full precision stays in the title tooltip. */
+function formatReserve(value: string): string {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return value;
+  return new Intl.NumberFormat('en-US', {
+    maximumFractionDigits: parsed >= 1000 ? 2 : parsed >= 1 ? 4 : 6,
+  }).format(parsed);
+}
+
 export type BinScaleProps = {
   activeBin: number;
   binStepBps: number;
@@ -70,7 +79,7 @@ export function BinScale({
       <div className="bin-scale-stats">
         <div><span>Spot price</span><b>1 {baseSymbol} = {formatPrice(spotPriceQuotePerBase)} {quoteSymbol}</b></div>
         <div><span>Bin step</span><b>{binStepBps} bps</b></div>
-        <div><span>Active-bin reserves</span><b>{activeBaseReserve} {baseSymbol} · {activeQuoteReserve} {quoteSymbol}</b></div>
+        <div><span>Active-bin reserves</span><b title={`${activeBaseReserve} ${baseSymbol} · ${activeQuoteReserve} ${quoteSymbol}`}>{formatReserve(activeBaseReserve)} {baseSymbol} · {formatReserve(activeQuoteReserve)} {quoteSymbol}</b></div>
       </div>
     </section>
   );
