@@ -29,6 +29,26 @@ Clicking **Connect wallet** opens a picker:
 - **WalletConnect** connects a mobile wallet by QR code. It needs a free project ID: create a project at [cloud.reown.com](https://cloud.reown.com), copy the Project ID, and set `VITE_WALLETCONNECT_PROJECT_ID` in `.env` locally or in the Vercel project's environment variables, then redeploy. The project ID is a public client identifier, not a secret. Without it, the WalletConnect option stays visible but explains that setup is required; injected wallets keep working.
 - On connect, the app requests accounts, then switches the wallet to GIWA Sepolia (chain ID 91342), adding the network first if the wallet does not know it. The last chosen wallet is remembered and restored silently on reload; Disconnect clears it and ends any WalletConnect session.
 
+## Giwater-verified tokens
+
+READY SWAP also lists **only** the mock test tokens from Giwater's official
+deployment manifest — USDC, BTC, AAPL, SKHY and SPCX — labelled "Giwater
+verified" in the UI. The unverified tokens in Giwater's app list (duplicates
+and test junk) are deliberately not included. These are GIWA Sepolia testnet
+mock ERC-20s with no real-world value.
+
+Giwater is a PancakeSwap Infinity deployment on GIWA Sepolia. Swaps between
+Giwater tokens route through its seeded token/USDC pools (best quoted fee
+tier per hop; token-to-token routes pass through USDC in one transaction):
+quotes come from `CLQuoter.quoteExactInputSingle` (eth_call), execution is a
+UniversalRouter `INFI_SWAP` plan (`CL_SWAP_EXACT_IN` + `SETTLE_ALL` +
+`TAKE_ALL`) with exact-amount Permit2 approvals, a slippage floor, a
+deadline, a fresh re-quote and a wallet-side simulation before signing.
+USD prices for Giwater tokens are pool-implied against mock USDC ($1
+reference). Pairs with no verified pool (e.g. READY/BTC) show "No verified
+route" instead of a fabricated quote. WETH/READY continues to trade on the
+Ammora ALMM pool, unchanged.
+
 ## Important integration boundary
 
 Market discovery checks a supplied pair and bin step; it is not a global market index. Swap planning is limited to a factory-verified ALMM pool, requires a full fill, and rechecks the quote and approval targets before the wallet signing step. The app never stores a private key. The user must review and confirm each approval and swap in their wallet. ALMM pool creation is enabled after a clean factory preflight and explicit wallet confirmation; adding to existing positions is supported for NFTs owned by the connected wallet; removing liquidity and full LP-position enumeration remain outside the current frontend. A successful build does not prove a live READY/WETH pool exists or that READY passes Ammora policy. See [Ammora integration notes](docs/ammora-integration.md).
