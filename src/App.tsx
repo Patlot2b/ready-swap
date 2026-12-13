@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPublicClient, createWalletClient, custom, defineChain, erc20Abi, formatEther, formatUnits, getAddress, http, isAddress, parseAbi, parseEventLogs, parseUnits, zeroAddress } from 'viem';
 import { ALMMClient, ALMMFactoryClient, almmBinPoolAbi, almmFactoryAbi, almmPositionManagerAbi, buildRegisterStandardToken, getALMMBinIdFromPriceX128, planERC20Approvals, minOutFromSlippage } from '@ammora-protocol/sdk';
-import { ArrowDownUp, ArrowLeftRight, BarChart3, ChevronDown, CircleHelp, Clock3, Compass, Droplets, Globe2, LayoutGrid, LockKeyhole, Moon, PieChart, Search, Settings2, ShieldCheck, Sun, Wallet, X } from 'lucide-react';
+import { ArrowDownUp, ArrowLeftRight, ArrowRight, BarChart3, ChevronDown, CircleHelp, Clock3, Coins, Compass, Droplets, ExternalLink, Globe2, History, LayoutGrid, LockKeyhole, Moon, PieChart, PiggyBank, Search, Settings2, ShieldCheck, Sun, TrendingUp, Wallet, X } from 'lucide-react';
 import { READY_TOKEN_ADDRESS, GIWA_WETH_ADDRESS, TOKEN_REGISTRY } from './tokenRegistry';
 import { ammoraClientOptions, ammoraDeployment, ammoraRegistryAddress } from './ammoraDeployment';
 import { BinScale } from './components/BinScale';
@@ -75,7 +75,7 @@ async function requireAmmoraTokenPolicy(baseToken: `0x${string}`, quoteToken: `0
   }
   return policy;
 }
-type Tab = 'Explore' | 'Swap' | 'Pools' | 'Create' | 'Portfolio' | 'More';
+type Tab = 'Explore' | 'Swap' | 'Pools' | 'Earn' | 'Faucet' | 'Create' | 'Portfolio' | 'More';
 type SwapReview = {
   pool: string;
   inputToken: string;
@@ -106,7 +106,7 @@ const LIQUIDITY_ADMIN_ADDRESSES = new Set([
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('Swap');
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => { try { return window.localStorage.getItem('ready-swap-theme') === 'light' ? 'light' : 'dark'; } catch { return 'dark'; } });
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => { try { return window.localStorage.getItem('ready-swap-theme') === 'dark' ? 'dark' : 'light'; } catch { return 'light'; } });
   const [exploreSearch, setExploreSearch] = useState('');
   const [poolSearch, setPoolSearch] = useState('');
   const [poolDetailsOpen, setPoolDetailsOpen] = useState(false);
@@ -127,6 +127,11 @@ export default function App() {
   const [fromAmount, setFromAmount] = useState('');
   const [slippage, setSlippage] = useState('0.5');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [swapPickerTarget, setSwapPickerTarget] = useState<'input' | 'output' | null>(null);
+  const [swapPickerSearch, setSwapPickerSearch] = useState('');
+  const [heroWordIndex, setHeroWordIndex] = useState(0);
+  const [portfolioTab, setPortfolioTab] = useState<'positions' | 'liquidity' | 'transactions'>('positions');
+  const [poolGroup, setPoolGroup] = useState<'all' | 'verified' | 'positions'>('all');
   const [notice, setNotice] = useState('Connect your wallet to get started on GIWA Testnet.');
   const [poolAddress, setPoolAddress] = useState('');
   const [poolLoading, setPoolLoading] = useState(false);
@@ -211,6 +216,10 @@ export default function App() {
     return () => { cancelled = true; };
   }, [account]);
   
+  useEffect(() => {
+    const timer = window.setInterval(() => setHeroWordIndex(value => (value + 1) % 3), 2400);
+    return () => window.clearInterval(timer);
+  }, []);
   useEffect(() => { try { window.localStorage.setItem('ready-swap-theme', theme); } catch { /* Keep the selected theme for this session. */ } }, [theme]);
 
   // USD reference: ETH mid price from Hyperliquid public market data.
@@ -384,7 +393,7 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     const amountText = fromAmount.trim();
-    if (!account || !isTestnet || !poolResult || !isAddress(poolAddress)
+    if (!poolResult || !isAddress(poolAddress)
       || !/^\d+(\.\d+)?$/.test(amountText) || Number(amountText) <= 0) {
       setSwapQuotePreview('');
       setSwapQuotePreviewStatus('');
@@ -409,7 +418,7 @@ export default function App() {
           baseForQuote,
           allowPartialFill: false,
           slippageBps: Math.round(Number(slippage) * 100),
-          recipient: getAddress(account),
+          recipient: account ? getAddress(account) : getAddress('0x000000000000000000000000000000000000dEaD'),
           deadline: BigInt(Math.floor(Date.now() / 1000) + 600),
         });
         if (cancelled) return;
@@ -1267,8 +1276,23 @@ export default function App() {
 
 
   const navItems: { name: Tab; icon: typeof ArrowLeftRight }[] = [
-    { name: 'Explore', icon: Compass }, { name: 'Swap', icon: ArrowLeftRight }, { name: 'Pools', icon: Droplets }, { name: 'Create', icon: Droplets }, { name: 'More', icon: LayoutGrid },
+    { name: 'Explore', icon: Compass }, { name: 'Swap', icon: ArrowLeftRight }, { name: 'Pools', icon: Droplets }, { name: 'Earn', icon: PiggyBank }, { name: 'Faucet', icon: Coins },
   ];
+  const bottomNavItems: { name: Tab; icon: typeof ArrowLeftRight }[] = [
+    { name: 'Swap', icon: ArrowLeftRight }, { name: 'Pools', icon: Droplets }, { name: 'Portfolio', icon: PieChart }, { name: 'Earn', icon: PiggyBank }, { name: 'Faucet', icon: Coins },
+  ];
+  const heroWords = ['READY', 'liquidity', 'everything on GIWA'];
+  const filteredSwapPickerTokens = TOKEN_REGISTRY.filter(token => token.enabled && token.address
+    && `${token.name} ${token.symbol} ${token.address}`.toLowerCase().includes(swapPickerSearch.trim().toLowerCase()));
+  const selectSwapToken = (symbol: string) => {
+    // The verified pool pair is WETH (base) / READY (quote); picking a token
+    // for one side simply sets the swap direction to match.
+    const wantBaseToQuote = swapPickerTarget === 'input' ? symbol === 'WETH' : symbol === 'READY';
+    setQuoteDirection(wantBaseToQuote ? 'base-to-quote' : 'quote-to-base');
+    setSwapReview(null);
+    setQuoteError('');
+    setSwapPickerTarget(null);
+  };
   const filteredExploreTokens = useMemo(() => TOKEN_REGISTRY.filter(token => `${token.name} ${token.symbol} ${token.address ?? ''}`.toLowerCase().includes(exploreSearch.trim().toLowerCase())), [exploreSearch]);
   const filteredPoolMatches = !poolResult || `${poolResult.pair} ${poolAddress}`.toLowerCase().includes(poolSearch.trim().toLowerCase());
   const filteredPickerTokens = TOKEN_REGISTRY.filter(token => token.enabled && token.address && `${token.name} ${token.symbol} ${token.address}`.toLowerCase().includes(tokenPickerSearch.trim().toLowerCase()));
@@ -1348,7 +1372,7 @@ export default function App() {
         </a>
         <nav className="top-nav" aria-label="Main navigation">
           {navItems.map(({ name, icon: Icon }) => (
-            <button key={name} type="button" className={`top-nav-item ${tab === name || (name === 'More' && tab === 'Portfolio') ? 'active' : ''}`}
+            <button key={name} type="button" className={`top-nav-item ${tab === name || (name === 'Pools' && tab === 'Create') || (name === 'Earn' && tab === 'Portfolio') ? 'active' : ''}`}
               onClick={() => setTab(name)} aria-current={tab === name ? 'page' : undefined}>
               <Icon size={15} /><span>{name}</span>
             </button>
@@ -1384,26 +1408,27 @@ export default function App() {
         )}
 
         {tab === 'Swap' && (
-          <section className="swap-hero">
-            <div className="swap-hero-copy">
-              <div className="eyebrow"><span className="eyebrow-line" />THE GIWA ECOSYSTEM · TESTNET</div>
-              <h1>Swap <span className="grad">WETH ⇄ READY</span><br />on a verified ALMM pool.</h1>
-              <p>Exact-input swaps through the factory-verified WETH / READY pool on GIWA Sepolia. Quotes are simulated and rechecked before your wallet ever signs.</p>
-              <div className="hero-stats">
-                <div><span>Pool price</span><b>{hasVerifiedReadyPool ? `1 WETH = ${formatPoolSpotPrice(poolResult!.spotPriceQuotePerBase)} READY` : poolLoading ? 'Discovering pool…' : '—'}</b></div>
-                <div><span>READY / USD</span><b>{formatUsdPrice(readyUsdPrice)}</b></div>
-                <div><span>Pool value (est.)</span><b>{formatUsdPrice(wholePoolLockedUsd)}</b></div>
-                <div><span>Active bin</span><b>{poolResult ? `${poolResult.activeBin} · ${poolResult.binStep} bps` : '—'}</b></div>
-              </div>
-              {binScaleProps
-                ? <BinScale {...binScaleProps} />
-                : <div className="bin-scale bin-scale-empty">{poolLoading ? 'Discovering the verified WETH / READY pool…' : 'Bin scale appears once the verified pool state loads.'}</div>}
-              <div className="safety-note"><LockKeyhole size={13} /> Only verified ALMM pools are supported. Approvals are limited to the planned amounts, quotes are rechecked before submission, and the wallet requests confirmation for every transaction.</div>
+          <>
+          <section className="hero-band">
+            <div className="eyebrow"><span className="eyebrow-line" />READY SWAP · GIWA SEPOLIA TESTNET</div>
+            <h1>Swap into <span className="hero-rotator" key={heroWordIndex}>{heroWords[heroWordIndex]}</span><span className="heading-period">.</span></h1>
+            <p>Trade WETH and READY on the factory-verified ALMM pool, provide liquidity in bins, and see every quote, approval and minimum output before your wallet signs.</p>
+            <div className="hero-ctas">
+              <a className="primary-button hero-cta" href="#swap-card">Start swapping <ArrowRight size={16} /></a>
+              <button type="button" className="secondary-button hero-cta" onClick={() => setTab('Pools')}>Explore pools</button>
+              <button type="button" className="ghost-button hero-cta" onClick={() => setTab('Faucet')}><Coins size={15} /> Get test ETH</button>
             </div>
-
-            <div className="swap-card">
+            <div className="hero-stats">
+              <div><span>Pool price</span><b>{hasVerifiedReadyPool ? `1 WETH = ${formatPoolSpotPrice(poolResult!.spotPriceQuotePerBase)} READY` : poolLoading ? <span className="skeleton skeleton-text" aria-label="Loading pool price" /> : '—'}</b></div>
+              <div><span>READY / USD</span><b>{readyUsdPrice ? formatUsdPrice(readyUsdPrice) : poolLoading ? <span className="skeleton skeleton-text" aria-label="Loading READY price" /> : '—'}</b></div>
+              <div><span>Pool value (est.)</span><b>{wholePoolLockedUsd ? formatUsdPrice(wholePoolLockedUsd) : poolLoading ? <span className="skeleton skeleton-text" aria-label="Loading pool value" /> : '—'}</b></div>
+              <div><span>Active bin</span><b>{poolResult ? `${poolResult.activeBin} · ${poolResult.binStep} bps` : poolLoading ? <span className="skeleton skeleton-text" aria-label="Loading active bin" /> : '—'}</b></div>
+            </div>
+          </section>
+          <section className="swap-layout">
+            <div className="swap-card" id="swap-card">
               <div className="card-top">
-                <div><h2>Swap</h2><p>Exchange tokens instantly</p></div>
+                <div><h2>Swap</h2><p>Sell one token, buy another</p></div>
                 <button type="button" className="icon-button" onClick={() => setSettingsOpen(!settingsOpen)} aria-label="Swap settings" aria-expanded={settingsOpen}><Settings2 size={18} /></button>
               </div>
               {settingsOpen && (
@@ -1413,16 +1438,21 @@ export default function App() {
                     {['0.1', '0.5', '1.0'].map(v => (
                       <button key={v} type="button" className={slippage === v ? 'selected' : ''} onClick={() => setSlippage(v)}>{v}%</button>
                     ))}
+                    <label className="slippage-custom">
+                      <input value={slippage} inputMode="decimal" aria-label="Custom slippage percent"
+                        onChange={e => { const v = e.target.value; if (/^\d*(\.\d*)?$/.test(v)) setSlippage(v); }} />
+                      <span>%</span>
+                    </label>
                   </div>
-                  <p>Quotes and transaction settings will be supplied by the verified Ammora integration.</p>
+                  <p>Your swap reverts if the price moves more than this before it fills. The minimum you receive is shown before signing.</p>
                 </div>
               )}
 
               <div className="amount-panel">
-                <div className="amount-label"><span>You pay</span><span>Balance {inputTokenBalance}</span></div>
+                <div className="amount-label"><span>Sell</span><span>Balance {inputTokenBalance}</span></div>
                 <div className="amount-row">
                   <input value={fromAmount} onChange={e => { setFromAmount(e.target.value); setSwapReview(null); setQuoteError(''); }} placeholder="0.0" inputMode="decimal" aria-label="Amount to swap" />
-                  <button type="button" className="token-select" onClick={() => setNotice('The token pair is determined by the ALMM pool inspected in the Pools tab.')}>
+                  <button type="button" className="token-select" onClick={() => { setSwapPickerTarget('input'); setSwapPickerSearch(''); }} aria-haspopup="dialog">
                     <img className="swap-token-logo" src={swapInputSymbol === 'USDCR' ? '/logos/usdcr-v2.svg' : `/logos/${swapInputSymbol.toLowerCase()}.svg`} alt="" aria-hidden="true" />
                     {swapInputSymbol}<ChevronDown size={15} />
                   </button>
@@ -1444,10 +1474,10 @@ export default function App() {
               </div>
 
               <div className="amount-panel">
-                <div className="amount-label"><span>You receive</span><span>Balance {outputTokenBalance}</span></div>
+                <div className="amount-label"><span>Buy</span><span>Balance {outputTokenBalance}</span></div>
                 <div className="amount-row">
                   <input value={swapReview?.output ?? (swapQuotePreview ? swapQuotePreview : '')} readOnly placeholder="0.0" aria-label="Estimated receive amount" />
-                  <button type="button" className="token-select muted" onClick={() => setNotice('The token pair is determined by the ALMM pool inspected in the Pools tab.')}>
+                  <button type="button" className="token-select muted" onClick={() => { setSwapPickerTarget('output'); setSwapPickerSearch(''); }} aria-haspopup="dialog">
                     <img className="swap-token-logo" src={swapOutputSymbol === 'USDCR' ? '/logos/usdcr-v2.svg' : `/logos/${swapOutputSymbol.toLowerCase()}.svg`} alt="" aria-hidden="true" />
                     {swapOutputSymbol}<ChevronDown size={15} />
                   </button>
@@ -1512,7 +1542,68 @@ export default function App() {
               )}
               {account && !isTestnet && <button type="button" className="secondary-button full" onClick={requestTestnetSwitch}>Switch wallet to GIWA Testnet</button>}
             </div>
+
+            <aside className="price-panel" aria-label="Live prices and pool state">
+              <div className="price-panel-head"><h2><TrendingUp size={17} /> Live prices</h2><span className="live-dot-label"><span className="pulse-dot" />GIWA Sepolia</span></div>
+              {poolLoading && !poolResult ? (
+                <div className="skeleton-stack" aria-label="Loading live prices">
+                  <span className="skeleton skeleton-row" /><span className="skeleton skeleton-row" /><span className="skeleton skeleton-row" />
+                </div>
+              ) : (
+                <ul className="price-list">
+                  {TOKEN_REGISTRY.map(token => (
+                    <li key={token.symbol}>
+                      <button type="button" className="price-row" onClick={() => setTab('Explore')}>
+                        <img className="token-avatar small" src={`/logos/${token.symbol.toLowerCase()}.svg`} alt="" loading="lazy" />
+                        <span className="price-row-meta"><b>{token.symbol}</b><small>{token.name}</small></span>
+                        <span className="price-row-value"><b>{formatUsdPrice(tokenUsdPrice(token.symbol))}</b><small>{token.address ? shortAddress(token.address) : 'Not configured'}</small></span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="price-panel-stats">
+                <div><span>Pool</span><b>{poolResult ? poolResult.pair : 'Discovering…'}</b></div>
+                <div><span>Pool value (est.)</span><b>{formatUsdPrice(wholePoolLockedUsd)}</b></div>
+                <div><span>Active bin</span><b>{poolResult ? `${poolResult.activeBin} · ${poolResult.binStep} bps` : '—'}</b></div>
+                <div><span>Route</span><b>ALMM · Exact-input</b></div>
+              </div>
+              {binScaleProps
+                ? <BinScale {...binScaleProps} />
+                : <div className="bin-scale bin-scale-empty">{poolLoading ? 'Discovering the verified WETH / READY pool…' : 'Bin scale appears once the verified pool state loads.'}</div>}
+              <div className="safety-note"><LockKeyhole size={13} /> Only verified ALMM pools are supported. Approvals are limited to the planned amounts, quotes are rechecked before submission, and the wallet requests confirmation for every transaction.</div>
+            </aside>
           </section>
+          {swapPickerTarget && (
+            <div className="modal-backdrop" role="presentation" onClick={() => setSwapPickerTarget(null)}>
+              <section className="modal" role="dialog" aria-modal="true" aria-label="Select a token" onClick={e => e.stopPropagation()}>
+                <div className="modal-head">
+                  <div><b>Select a token</b><small>Verified registry tokens on GIWA Sepolia</small></div>
+                  <button type="button" onClick={() => setSwapPickerTarget(null)} aria-label="Close token selector">×</button>
+                </div>
+                <div className="quick-picks" aria-label="Quick picks">
+                  {TOKEN_REGISTRY.filter(token => token.enabled).map(token => (
+                    <button key={token.symbol} type="button" className="quick-pick" onClick={() => selectSwapToken(token.symbol)}>
+                      <img src={`/logos/${token.symbol.toLowerCase()}.svg`} alt="" />{token.symbol}
+                    </button>
+                  ))}
+                </div>
+                <label className="search-box"><Search size={16} /><input autoFocus value={swapPickerSearch} onChange={e => setSwapPickerSearch(e.target.value)} placeholder="Search name, symbol or address" aria-label="Search tokens" /></label>
+                <div className="modal-list">
+                  {filteredSwapPickerTokens.map(token => (
+                    <button type="button" className="modal-row" key={token.symbol} onClick={() => selectSwapToken(token.symbol)}>
+                      <img src={`/logos/${token.symbol.toLowerCase()}.svg`} alt="" />
+                      <span><b>{token.symbol}</b><small>{token.name} · {token.address ? shortAddress(token.address) : ''}</small></span>
+                      <span className="modal-row-price"><b>{formatUsdPrice(tokenUsdPrice(token.symbol))}</b><small>{account ? `${exploreBalances[token.symbol] ?? '—'} ${token.symbol}` : 'GIWA Sepolia'}</small></span>
+                    </button>
+                  ))}
+                  {filteredSwapPickerTokens.length === 0 && <p className="readonly-note">No verified tokens match your search.</p>}
+                </div>
+                <p className="readonly-note">Only tokens that pass the Ammora Registry policy can trade here. Always check the contract address.</p>
+              </section>
+            </div>
+          )}
+          </>
         )}
 
         {tab === 'Explore' && (
@@ -1523,6 +1614,12 @@ export default function App() {
                 <input value={exploreSearch} onChange={e => setExploreSearch(e.target.value)} placeholder="Search tokens" aria-label="Search tokens" />
                 {exploreSearch && <button type="button" className="search-clear" onClick={() => setExploreSearch('')} aria-label="Clear token search"><X size={15} /></button>}
               </label>
+            </div>
+            <div className="stats-strip">
+              <div><span>Pool value (est.)</span><b>{formatUsdPrice(wholePoolLockedUsd)}</b></div>
+              <div><span>READY price</span><b>{formatUsdPrice(readyUsdPrice)}</b></div>
+              <div><span>WETH price</span><b>{formatUsdPrice(ethUsdPrice)}</b></div>
+              <div><span>24h volume</span><b>Not indexed yet</b></div>
             </div>
             <div className="explore-summary">
               <span>{filteredExploreTokens.length} of {TOKEN_REGISTRY.length} tokens</span>
@@ -1553,6 +1650,24 @@ export default function App() {
                 <button type="button" className="secondary-button" onClick={() => setExploreSearch('')}>Clear search</button>
               </div>
             )}
+            <div className="market-table-wrap">
+              <h2>Markets</h2>
+              <table className="market-table">
+                <thead><tr><th>Token</th><th>Price</th><th>Pool value</th><th>24h volume</th><th>Your balance</th><th aria-label="Trade" /></tr></thead>
+                <tbody>
+                  {filteredExploreTokens.map(token => (
+                    <tr key={token.symbol}>
+                      <td><span className="market-token"><img className="token-avatar small" src={`/logos/${token.symbol.toLowerCase()}.svg`} alt="" loading="lazy" /><span><b>{token.symbol}</b><small>{token.name} · {token.address ? shortAddress(token.address) : 'Not configured'}</small></span></span></td>
+                      <td>{formatUsdPrice(tokenUsdPrice(token.symbol))}</td>
+                      <td>{token.symbol === 'READY' || token.symbol === 'WETH' ? formatUsdPrice(wholePoolLockedUsd) : '—'}</td>
+                      <td>Not indexed yet</td>
+                      <td>{account && isTestnet ? `${exploreBalances[token.symbol] ?? '—'} ${token.symbol}` : '—'}</td>
+                      <td><button type="button" className="secondary-button" onClick={() => setTab('Swap')}>Trade</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </section>
         )}
 
@@ -1566,15 +1681,26 @@ export default function App() {
               <div className="stat-card"><span>24h Volume</span><strong>—</strong><small>Not indexed yet</small></div>
               <div className="stat-card"><span>24h Fees</span><strong>—</strong><small>Not indexed yet</small></div>
               <div className="stat-card"><span>Pools</span><strong>{poolResult ? '1' : '—'}</strong><small>Factory verified</small></div>
-              <div className="stat-card"><span>Transactions</span><strong>—</strong><small>Not indexed yet</small></div>
+              <div className="stat-card"><span>APR</span><strong>—</strong><small>Not indexed yet</small></div>
+              <div className="stat-card"><span>Pool price</span><strong>{hasVerifiedReadyPool ? formatPoolSpotPrice(poolResult!.spotPriceQuotePerBase) : '—'}</strong><small>READY per 1 WETH</small></div>
+              <div className="stat-card"><span>Active bin</span><strong>{poolResult ? poolResult.activeBin : '—'}</strong><small>{poolResult ? `${poolResult.binStep} bps bin step` : 'Waiting for pool state'}</small></div>
             </div>
             <div className="toolbar">
+              <div className="group-chips" role="tablist" aria-label="Pool groups">
+                {([['all', 'All pools'], ['verified', 'Verified'], ['positions', 'My positions']] as const).map(([value, label]) => (
+                  <button key={value} type="button" role="tab" aria-selected={poolGroup === value} className={poolGroup === value ? 'selected' : ''} onClick={() => setPoolGroup(value)}>{label}</button>
+                ))}
+              </div>
               <label className="search-box grow"><Search size={17} /><input value={poolSearch} onChange={e => setPoolSearch(e.target.value)} placeholder="Search for pools" aria-label="Search pools" /></label>
               <button type="button" className="sort-button" onClick={() => setPoolSortDescending(value => !value)}>↕ TVL {poolSortDescending ? '↓' : '↑'}</button>
+              <button type="button" className="primary-button create-pool-button" onClick={() => setTab('Create')}>+ Create Pool</button>
             </div>
-            {poolLoading && <div className="status-card">Discovering verified pools…</div>}
+            {poolGroup === 'positions' && lpPositions.length === 0 && (
+              <div className="status-card">{account ? 'No LP positions loaded yet. Open Earn or Portfolio and refresh your positions.' : 'Connect your wallet to see pools where you hold a position.'} <button type="button" className="secondary-button" onClick={() => setTab('Earn')}>Go to Earn</button></div>
+            )}
+            {poolLoading && !poolResult && <div className="skeleton-stack" aria-label="Loading pools"><span className="skeleton skeleton-row tall" /><span className="skeleton skeleton-row tall" /></div>}
             {poolError && <p className="pool-error" role="alert">{poolError}</p>}
-            {poolResult && filteredPoolMatches && (
+            {poolResult && filteredPoolMatches && poolGroup !== 'positions' && (
               <div className="pool-card">
                 <button type="button" className="pool-row" onClick={() => setPoolDetailsOpen(value => !value)} aria-expanded={poolDetailsOpen} aria-label={`Show ${poolResult.pair} pool details`}>
                   <span className="pool-pair-logos">
@@ -1611,6 +1737,8 @@ export default function App() {
                     {binScaleProps && <BinScale {...binScaleProps} />}
                     <div className="button-row">
                       <button type="button" className="primary-button" onClick={() => { setTab('Swap'); setPoolDetailsOpen(false); }}>Open Swap</button>
+                      <button type="button" className="secondary-button" onClick={() => setTab('Earn')}>Add liquidity / Earn</button>
+                      <button type="button" className="secondary-button" onClick={() => setTab('Portfolio')}>Manage positions</button>
                       <button type="button" className="secondary-button" onClick={() => setPoolDetailsOpen(false)}>Close details</button>
                     </div>
                   </section>
@@ -1709,7 +1837,36 @@ export default function App() {
             <div className="page-head">
               <div><div className="eyebrow"><span className="eyebrow-line" />ALMM POSITIONS</div><h1>Your portfolio<span className="heading-period">.</span></h1><p>Liquidity positions owned by your connected wallet.</p></div>
             </div>
+            <div className="page-tabs" role="tablist" aria-label="Portfolio sections">
+              {([['positions', 'Portfolio'], ['liquidity', 'Liquidity'], ['transactions', 'Transactions']] as const).map(([value, label]) => (
+                <button key={value} type="button" role="tab" aria-selected={portfolioTab === value} className={portfolioTab === value ? 'selected' : ''} onClick={() => setPortfolioTab(value)}>{label}</button>
+              ))}
+            </div>
+            {!account && (
+              <div className="sign-in-gate">
+                <span className="panel-icon"><Wallet size={24} /></span>
+                <h2>Sign in to view your portfolio</h2>
+                <p>Connect your wallet on GIWA Sepolia to see balances, ALMM liquidity positions and recent activity. READY SWAP never asks for your seed phrase or private key.</p>
+                <button type="button" className="primary-button" onClick={connectWallet} disabled={connecting}>{connecting ? 'Connecting…' : 'Connect wallet'}</button>
+                <button type="button" className="ghost-button" onClick={() => setTab('Faucet')}>Need test ETH first?</button>
+              </div>
+            )}
+            {portfolioTab === 'transactions' && (
+              <div className="panel-card">
+                <div className="panel-head"><span className="panel-icon"><History size={22} /></span><div><h2>Recent transactions</h2><p>Your latest READY SWAP transaction from this session.</p></div></div>
+                {swapTxHash ? (
+                  <div className="detail-list">
+                    <div><span>Latest swap</span><b>{swapTxFailed ? 'Failed' : swapActionLoading ? 'Pending' : 'Submitted'}</b></div>
+                    <div><span>Hash</span><b className="mono-wrap">{swapTxHash}</b></div>
+                    <a className="secondary-button" href={'https://sepolia-explorer.giwa.io/tx/' + swapTxHash} target="_blank" rel="noreferrer">View on explorer <ExternalLink size={14} /></a>
+                  </div>
+                ) : <p className="readonly-note">No transactions yet in this session. Completed swaps will appear here with an explorer link.</p>}
+                {account && <a className="secondary-button" href={'https://sepolia-explorer.giwa.io/address/' + account} target="_blank" rel="noreferrer">Full history on explorer <ExternalLink size={14} /></a>}
+              </div>
+            )}
+            {portfolioTab !== 'transactions' && (
             <div className="create-grid">
+              {portfolioTab === 'positions' && (
               <div className="panel-card">
                 <div className="panel-head"><span className="panel-icon"><LayoutGrid size={22} /></span><div><h2>Your liquidity positions</h2><p>Scans ALMM NFTs from ERC-721 Transfer history on GIWA Sepolia, then verifies ownerOf and position details directly on-chain. History is read in block ranges to respect RPC limits.</p></div></div>
                 <button type="button" className="primary-button" onClick={loadOwnedAlmmPositions} disabled={lpLoading || !account || !isTestnet}>{lpLoading ? 'Scanning wallet positions…' : 'Refresh LP positions'}</button>
@@ -1722,13 +1879,15 @@ export default function App() {
                       <article className="position-card" key={position.tokenId}>
                         <div><span>ALMM Position NFT #{position.tokenId}</span><b>{position.pair}</b></div>
                         <div className="position-meta"><span>{position.binStep} bps</span><span>Bins {position.lowerBinId}–{position.upperBinId}</span><span>{shortAddress(position.pool)}</span></div>
-                        <button type="button" className="secondary-button" onClick={() => setWithdrawTokenId(position.tokenId)}>Withdraw this position</button>
+                        <button type="button" className="secondary-button" onClick={() => { setWithdrawTokenId(position.tokenId); setPortfolioTab('liquidity'); }}>Withdraw this position</button>
                       </article>
                     ))}
                   </div>
                 )}
                 {account && isTestnet && lpPositions.length === 0 && !lpLoading && <p className="readonly-note">Select Refresh LP positions to scan NFTs owned by your wallet.</p>}
               </div>
+              )}
+              {portfolioTab === 'liquidity' && (
               <div className="panel-card">
                 <div className="panel-head"><span className="panel-icon"><Droplets size={22} /></span><div><h2>Withdraw liquidity</h2><p>Withdrawals use the official Ammora SDK 0.3.9 plan. Enter an NFT shown in the list. Your wallet will request transaction confirmation.</p></div></div>
                 <div className="form-grid single">
@@ -1744,14 +1903,97 @@ export default function App() {
                 {withdrawTx && <p className="tx-line">Withdrawal transaction: <a href={'https://sepolia-explorer.giwa.io/tx/' + withdrawTx} target="_blank" rel="noreferrer">{withdrawTx}</a></p>}
                 {lpError && <p className="pool-error" role="alert">{lpError}</p>}
               </div>
+              )}
             </div>
+            )}
+          </section>
+        )}
+
+        {tab === 'Earn' && (
+          <section className="page">
+            <div className="page-head">
+              <div><div className="eyebrow"><span className="eyebrow-line" />LIQUIDITY · ALMM BINS</div><h1>Earn with liquidity<span className="heading-period">.</span></h1><p>Provide liquidity to the verified WETH / READY pool and earn a share of swap fees from the bins your position covers.</p></div>
+              <button type="button" className="primary-button create-pool-button" onClick={() => setTab('Create')}>+ Create Pool</button>
+            </div>
+            <div className="stats-strip">
+              <div><span>Pool value (est.)</span><b>{formatUsdPrice(wholePoolLockedUsd)}</b></div>
+              <div><span>Pool APR</span><b>Not indexed yet</b></div>
+              <div><span>Active bin</span><b>{poolResult ? `${poolResult.activeBin} · ${poolResult.binStep} bps` : '—'}</b></div>
+              <div><span>Your positions</span><b>{account ? lpPositions.length : 'Connect wallet'}</b></div>
+            </div>
+            {!account ? (
+              <div className="sign-in-gate">
+                <span className="panel-icon"><PiggyBank size={24} /></span>
+                <h2>Sign in to earn</h2>
+                <p>Connect your wallet on GIWA Sepolia to see your ALMM positions. Fee earnings depend on real swap volume through your bins — READY SWAP does not promise a fixed APY.</p>
+                <button type="button" className="primary-button" onClick={connectWallet} disabled={connecting}>{connecting ? 'Connecting…' : 'Connect wallet'}</button>
+              </div>
+            ) : (
+              <div className="create-grid">
+                <div className="panel-card">
+                  <div className="panel-head"><span className="panel-icon"><PiggyBank size={22} /></span><div><h2>Your earning positions</h2><p>ALMM position NFTs owned by {shortAddress(account)}, verified on-chain.</p></div></div>
+                  <button type="button" className="primary-button" onClick={loadOwnedAlmmPositions} disabled={lpLoading || !isTestnet}>{lpLoading ? 'Scanning wallet positions…' : 'Refresh positions'}</button>
+                  {account && !isTestnet && <p className="pool-error">Switch your wallet to GIWA Sepolia to view positions.</p>}
+                  {lpError && <p className="pool-error" role="alert">{lpError}</p>}
+                  {lpPositions.length > 0 ? (
+                    <div className="position-list">
+                      {lpPositions.map(position => (
+                        <article className="position-card" key={position.tokenId}>
+                          <div><span>ALMM Position NFT #{position.tokenId}</span><b>{position.pair}</b></div>
+                          <div className="position-meta"><span>{position.binStep} bps</span><span>Bins {position.lowerBinId}–{position.upperBinId}</span><span>{shortAddress(position.pool)}</span></div>
+                          <button type="button" className="secondary-button" onClick={() => { setWithdrawTokenId(position.tokenId); setPortfolioTab('liquidity'); setTab('Portfolio'); }}>Manage / withdraw</button>
+                        </article>
+                      ))}
+                    </div>
+                  ) : <p className="readonly-note">No positions loaded yet. Refresh to scan your wallet, or add liquidity from Pools.</p>}
+                  <div className="button-row">
+                    <button type="button" className="secondary-button" onClick={() => setTab('Pools')}>View pools</button>
+                    <button type="button" className="secondary-button" onClick={() => setTab('Portfolio')}>Open portfolio</button>
+                  </div>
+                </div>
+                <aside className="panel-card info-card">
+                  <h3>How earning works here</h3>
+                  <ul className="check-list">
+                    <li><ShieldCheck size={15} /> Liquidity sits in price bins; swaps through your bins pay fees to position holders.</li>
+                    <li><ShieldCheck size={15} /> APR and fee history are not indexed yet, so we show real pool value instead of invented yield numbers.</li>
+                    <li><LockKeyhole size={15} /> Adding or withdrawing liquidity is simulated first and confirmed explicitly in your wallet.</li>
+                  </ul>
+                  {binScaleProps && <BinScale {...binScaleProps} />}
+                </aside>
+              </div>
+            )}
+          </section>
+        )}
+
+        {tab === 'Faucet' && (
+          <section className="page">
+            <div className="page-head">
+              <div><div className="eyebrow"><span className="eyebrow-line" />GIWA SEPOLIA · CHAIN 91342</div><h1>Get test ETH<span className="heading-period">.</span></h1><p>Test ETH pays gas on GIWA Sepolia. It has no real-world value — never pay for it, and never enter a seed phrase on a faucet site.</p></div>
+            </div>
+            <div className="more-grid">
+              <a className="more-card" href="https://faucet.giwa.io/" target="_blank" rel="noreferrer">
+                <span className="panel-icon"><Droplets size={22} /></span><b>Official GIWA faucet</b><span>Claim test ETH for GIWA Sepolia gas, once every 24 hours.</span><small>faucet.giwa.io <ExternalLink size={12} /></small>
+              </a>
+              <a className="more-card" href="https://faucet.lambda256.io/giwa-sepolia" target="_blank" rel="noreferrer">
+                <span className="panel-icon"><Coins size={22} /></span><b>Nodit faucet</b><span>Alternative GIWA Sepolia faucet by Nodit (Lambda256).</span><small>faucet.lambda256.io <ExternalLink size={12} /></small>
+              </a>
+              <a className="more-card" href="https://sepolia-bridge.giwa.io/" target="_blank" rel="noreferrer">
+                <span className="panel-icon"><ArrowLeftRight size={22} /></span><b>Bridge from Sepolia</b><span>Already have Ethereum Sepolia ETH? Bridge it to GIWA Sepolia.</span><small>sepolia-bridge.giwa.io <ExternalLink size={12} /></small>
+              </a>
+              <div className="more-card static">
+                <span className="panel-icon"><Globe2 size={22} /></span><b>Network details</b>
+                <span>GIWA Sepolia · Chain ID 91342 · RPC sepolia-rpc.giwa.io · Currency ETH</span>
+                <small>{account ? (isTestnet ? `Connected: ${shortAddress(account)} · ${nativeBalance} ETH` : 'Wallet is on an unsupported network') : 'No wallet connected yet'}</small>
+              </div>
+            </div>
+            <div className="footnote"><ShieldCheck size={14} /> READY SWAP does not run its own faucet or claim on your behalf. Claims happen on the official faucet sites above with your wallet address only.</div>
           </section>
         )}
 
         {tab === 'More' && (
           <section className="page">
             <div className="page-head">
-              <div><div className="eyebrow"><span className="eyebrow-line" />READY SWAP</div><h1>More options<span className="heading-period">.</span></h1><p>Portfolio, bridge, and testnet faucet.</p></div>
+              <div><div className="eyebrow"><span className="eyebrow-line" />READY SWAP</div><h1>More options<span className="heading-period">.</span></h1><p>Portfolio, earn, bridge, and testnet faucet.</p></div>
             </div>
             <div className="more-grid">
               <button className="more-card" type="button" onClick={() => setTab('Portfolio')}>
@@ -1774,15 +2016,38 @@ export default function App() {
       </main>
 
       <footer className="footer">
-        <a className="footer-brand" href="#top" onClick={(e) => { e.preventDefault(); setTab('Swap'); }}>READY SWAP</a>
-        <span>Independent DEX interface · GIWA Sepolia testnet</span>
-        <span className="footer-right"><Clock3 size={13} /> Early development</span>
-        <span className="footer-powered">POWERED BY AMMORA SDK 0.3.9</span>
+        <div className="footer-main">
+          <a className="footer-brand" href="#top" onClick={(e) => { e.preventDefault(); setTab('Swap'); }}>READY SWAP</a>
+          <span>Independent DEX interface for the verified WETH / READY ALMM pool on GIWA Sepolia testnet. Test funds only.</span>
+          <span className="footer-powered">POWERED BY AMMORA SDK 0.3.9</span>
+        </div>
+        <nav className="footer-col" aria-label="Product">
+          <b>Product</b>
+          <button type="button" onClick={() => setTab('Swap')}>Swap</button>
+          <button type="button" onClick={() => setTab('Pools')}>Pools</button>
+          <button type="button" onClick={() => setTab('Earn')}>Earn</button>
+          <button type="button" onClick={() => setTab('Explore')}>Explore</button>
+        </nav>
+        <nav className="footer-col" aria-label="Resources">
+          <b>Resources</b>
+          <a href="https://github.com/Patlot2b/ready-swap" target="_blank" rel="noreferrer">GitHub / Docs <ExternalLink size={12} /></a>
+          <a href="https://sepolia-explorer.giwa.io/" target="_blank" rel="noreferrer">GIWA Explorer <ExternalLink size={12} /></a>
+          <button type="button" onClick={() => setTab('Faucet')}>Faucet</button>
+          <button type="button" onClick={() => setTab('Portfolio')}>Portfolio</button>
+        </nav>
+        <div className="footer-col">
+          <b>Appearance</b>
+          <button type="button" className="theme-toggle footer-theme" onClick={() => setTheme(value => value === 'dark' ? 'light' : 'dark')}
+            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}>
+            {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />} {theme === 'dark' ? 'Light theme' : 'Dark theme'}
+          </button>
+          <span className="footer-right"><Clock3 size={13} /> Early development · testnet</span>
+        </div>
       </footer>
 
       <nav className="bottom-nav" aria-label="Main navigation">
-        {navItems.map(({ name, icon: Icon }) => (
-          <button key={name} type="button" className={`bottom-nav-item ${tab === name || (name === 'More' && tab === 'Portfolio') ? 'active' : ''}`}
+        {bottomNavItems.map(({ name, icon: Icon }) => (
+          <button key={name} type="button" className={`bottom-nav-item ${tab === name ? 'active' : ''}`}
             onClick={() => setTab(name)} aria-current={tab === name ? 'page' : undefined}>
             <Icon size={20} /><span>{name}</span>
           </button>
